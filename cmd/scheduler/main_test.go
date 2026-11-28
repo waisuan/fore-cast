@@ -10,6 +10,12 @@ import (
 
 	"github.com/golang/mock/gomock"
 	"github.com/stretchr/testify/assert"
+	"github.com/waisuan/alfred/internal/booker"
+	"github.com/waisuan/alfred/internal/credentials"
+	"github.com/waisuan/alfred/internal/crypto"
+	"github.com/waisuan/alfred/internal/deps"
+	"github.com/waisuan/alfred/internal/history"
+	"github.com/waisuan/alfred/internal/notify"
 	"github.com/waisuan/alfred/internal/preset"
 	"github.com/waisuan/alfred/internal/runner"
 )
@@ -338,4 +344,49 @@ func userNames(ps []preset.Preset) []string {
 		out = append(out, p.UserName)
 	}
 	return out
+}
+
+// processPreset end to end with the dry-run club: a cancel from the app must end
+// the run as "cancelled" (not "failed") and clear the cancel flag.
+func TestProcessPreset_UserCancelEndsCancelled(t *testing.T) {
+	t.Parallel()
+	ctrl := gomock.NewController(t)
+	const key = "0000000000000000000000000000000000000000000000000000000000000000"
+	enc, err := crypto.Encrypt("pw", key)
+	assert.NoError(t, err)
+
+	presets := preset.NewMockService(ctrl)
+	creds := credentials.NewMockService(ctrl)
+	hist := history.NewMockService(ctrl)
+
+	presets.EXPECT().ConsumeSkipNextRun("u").Return(false, nil)
+	presets.EXPECT().ResetLiveSteps("u").Return(nil)
+	presets.EXPECT().AppendLiveSteps("u", gomock.Any()).Return(nil).AnyTimes()
+	presets.EXPECT().GetPreset("u").Return(&preset.Preset{CancelRequested: true}, nil).AnyTimes()
+	gomock.InOrder(
+		presets.EXPECT().UpdatePresetRunStatus("u", preset.RunStatusRunning, "").Return(nil),
+		presets.EXPECT().UpdatePresetRunStatus("u", preset.RunStatusCancelled, gomock.Any()).Return(nil),
+	)
+	presets.EXPECT().ClearCancelRequested("u").Return(nil)
+	creds.EXPECT().Get("u").Return(&credentials.Credential{UserName: "u", PasswordEnc: enc}, nil)
+	hist.EXPECT().LogAttempt(gomock.Any()).Return(nil)
+
+	d := &deps.Dependencies{
+		Config: &deps.Config{
+			EncryptionKey:               key,
+			SchedulerTxnDate:            wednesdayTxnDate,
+			SchedulerCancelPollInterval: 10 * time.Millisecond,
+		},
+		Preset:      presets,
+		Credentials: creds,
+		History:     hist,
+		Booker:      booker.NewDryRunClient(booker.DryRunScenarioTimeout),
+		Notify:      notify.NewMockService(ctrl), // no topic set: never called
+	}
+	p := preset.Preset{UserName: "u", Cutoff: "8:15", RetryInterval: "1s", Timeout: "10m"}
+
+	start := time.Now()
+	err = processPreset(d, p)
+	assert.ErrorIs(t, err, errRunCancelled)
+	assert.Less(t, time.Since(start), 5*time.Second, "cancel must stop the run promptly")
 }

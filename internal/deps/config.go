@@ -18,7 +18,7 @@ type Config struct {
 	// Server
 	Port         string        `env:"PORT" envDefault:"8080"`
 	ReadTimeout  time.Duration `env:"HTTP_READ_TIMEOUT" envDefault:"15s"`
-	WriteTimeout time.Duration `env:"HTTP_WRITE_TIMEOUT" envDefault:"15s"`
+	WriteTimeout time.Duration `env:"HTTP_WRITE_TIMEOUT" envDefault:"60s"` // manual Book = login + check + 3s + book, each up to BOOKER_HTTP_TIMEOUT
 	IdleTimeout  time.Duration `env:"HTTP_IDLE_TIMEOUT" envDefault:"60s"`
 
 	// Session

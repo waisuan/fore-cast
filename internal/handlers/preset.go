@@ -191,9 +191,20 @@ func (h *PresetHandler) SavePreset(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// The scheduler fails every night on a bad cutoff or course, so reject them here.
+	if _, err := slotutil.ParseCutoff(req.Cutoff); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	course := slotutil.NormalizeCourseCode(req.Course)
+	if course != "" && !slotutil.IsClubCourse(course) {
+		http.Error(w, "invalid course: use BRC or PLC", http.StatusBadRequest)
+		return
+	}
+
 	p := preset.Preset{
 		UserName:       u.UserName,
-		Course:         sql.NullString{String: req.Course, Valid: req.Course != ""},
+		Course:         sql.NullString{String: course, Valid: course != ""},
 		Cutoff:         req.Cutoff,
 		RetryInterval:  req.RetryInterval,
 		Timeout:        req.Timeout,
