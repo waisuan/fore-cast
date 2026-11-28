@@ -31,11 +31,11 @@ export function mockPresetFull() {
     },
     last_run_status: 'idle',
     last_run_message: '',
-    last_run_at: null,
+    last_run_at: null as string | null,
     override_course: '',
     override_until: null as string | null,
     skip_next_run: false,
-    live_steps: [] as { at: string; text: string; course?: string }[],
+    live_steps: [] as { at: string; text: string; course?: string; kind?: 'ok' | 'fail' }[],
   };
 }
 

@@ -84,6 +84,7 @@ describe('HistoryPage', () => {
       expect(screen.getAllByText('What happened (2 steps)').length).toBeGreaterThan(0);
     });
     expect(screen.getAllByText('7:37 AM tee 1: This Flight Is Blocked').length).toBeGreaterThan(0);
-    expect(screen.getAllByText('10:00:01 PM').length).toBeGreaterThan(0);
+    // Steps show their offset from the run start; the clock time is kept in the title.
+    expect(screen.getAllByText('0:02')[0]).toHaveAttribute('title', '10:00:03 PM');
   });
 });

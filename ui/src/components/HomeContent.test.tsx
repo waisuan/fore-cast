@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { ToastProvider } from '@/contexts/ToastContext';
 import HomeContent from './HomeContent';
@@ -36,7 +36,7 @@ interface PresetPayload {
   override_until: string | null;
   skip_next_run: boolean;
   alt_course_days: string[];
-  live_steps?: { at: string; text: string; course?: string }[];
+  live_steps?: { at: string; text: string; course?: string; kind?: 'ok' | 'fail' }[];
 }
 
 function basePayload(over: Partial<PresetPayload> = {}): PresetPayload {
@@ -290,5 +290,88 @@ describe('HomeContent last run and off state', () => {
 
     expect(await screen.findByText('What happened (2 steps)')).toBeInTheDocument();
     expect(screen.getByText('Done: booked.').closest('details')).not.toHaveAttribute('open');
+  });
+
+  it('heads the live card with the booking day and courses, without repeating the course per line', async () => {
+    vi.mocked(api.get).mockResolvedValue(
+      basePayload({
+        last_run_status: 'running',
+        live_steps: [
+          { at: '2026-11-28T14:00:01Z', text: 'Logged in to the club.' },
+          { at: '2026-11-28T14:00:02Z', text: 'PLC on Sat 5 Dec: 2 tee times before your 8:15 AM cutoff.', course: 'PLC' },
+          { at: '2026-11-28T14:00:02Z', text: 'BRC on Sat 5 Dec: 3 tee times before your 8:15 AM cutoff.', course: 'BRC' },
+        ],
+      }),
+    );
+    renderHome();
+
+    expect(await screen.findByRole('heading', { name: /Booking .*5 Dec.* on BRC \+ PLC/ })).toBeInTheDocument();
+    expect(screen.getAllByText('on Sat 5 Dec: 2 tee times before your 8:15 AM cutoff.', { exact: false })).toHaveLength(1);
+    expect(screen.queryByText(/^PLC on Sat/)).not.toBeInTheDocument();
+  });
+
+  it('marks booked and failed lines so the outcome stands out', async () => {
+    vi.mocked(api.get).mockResolvedValue(
+      basePayload({
+        last_run_status: 'running',
+        live_steps: [
+          { at: '2026-11-28T14:00:01Z', text: '7:30 AM tee 1: booking failed: rate limit', course: 'PLC', kind: 'fail' },
+          { at: '2026-11-28T14:00:04Z', text: '7:30 AM tee 1: booked. Booking ID 1.', course: 'PLC', kind: 'ok' },
+        ],
+      }),
+    );
+    renderHome();
+
+    expect(await screen.findByText('Failed:')).toHaveClass('sr-only');
+    expect(screen.getByText('7:30 AM tee 1: booked. Booking ID 1.').closest('li')).toHaveClass('font-semibold');
+  });
+
+  it('keeps the run on screen when a background poll fails', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      vi.mocked(api.get)
+        .mockResolvedValueOnce(
+          basePayload({ last_run_status: 'running', live_steps: [{ at: '2026-11-28T14:00:01Z', text: 'Logged in to the club.' }] }),
+        )
+        .mockRejectedValue(new Error('network'));
+      renderHome();
+      expect(await screen.findByText('Logged in to the club.')).toBeInTheDocument();
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2100);
+      });
+      expect(screen.getByText('Reconnecting…')).toBeInTheDocument();
+      expect(screen.getByText('Logged in to the club.')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Cancel run' })).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('announces the result when a watched run finishes', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      vi.mocked(api.get)
+        .mockResolvedValueOnce(basePayload({ last_run_status: 'running', live_steps: [] }))
+        .mockResolvedValue(
+          basePayload({
+            last_run_status: 'failed',
+            last_run_message: 'No tee times left.',
+            last_run_at: '2026-11-28T14:00:20Z',
+            live_steps: [{ at: '2026-11-28T14:00:20Z', text: 'Done: nothing booked.', kind: 'fail' }],
+          }),
+        );
+      renderHome();
+      expect(await screen.findByText('Starting…')).toBeInTheDocument();
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2100);
+      });
+      expect(screen.getAllByRole('status').some((el) => el.textContent === 'Last run booked nothing. No tee times left.')).toBe(true);
+      // A run that booked nothing opens its log.
+      expect(screen.getByText('Done: nothing booked.').closest('details')).toHaveAttribute('open');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

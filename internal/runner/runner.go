@@ -82,7 +82,16 @@ type Step struct {
 	At     time.Time `json:"at"`
 	Text   string    `json:"text"`
 	Course string    `json:"course,omitempty"`
+	// Kind marks outcome lines so the UI can tell them from progress; empty means progress.
+	Kind StepKind `json:"kind,omitempty"`
 }
+
+type StepKind string
+
+const (
+	StepOK   StepKind = "ok"   // something was booked
+	StepFail StepKind = "fail" // an attempt or the run failed
+)
 
 // maxSteps bounds the stored log: a 10m run at a 1s retry would otherwise log
 // thousands of identical passes.
@@ -106,7 +115,11 @@ func (l *stepLog) emit(s Step) {
 // add keeps the first step (slot count) and the latest ones: the end of a run
 // is what explains its outcome.
 func (l *stepLog) add(format string, args ...any) {
-	s := Step{At: time.Now(), Text: fmt.Sprintf(format, args...), Course: l.course}
+	l.addKind("", format, args...)
+}
+
+func (l *stepLog) addKind(kind StepKind, format string, args ...any) {
+	s := Step{At: time.Now(), Text: fmt.Sprintf(format, args...), Course: l.course, Kind: kind}
 	l.emit(s)
 	l.steps = append(l.steps, s)
 	if len(l.steps) > maxSteps {
@@ -116,11 +129,11 @@ func (l *stepLog) add(format string, args ...any) {
 }
 
 // finish appends the closing line even when the log is full.
-func (l *stepLog) finish(text string) []Step {
+func (l *stepLog) finish(text string, kind StepKind) []Step {
 	if l.dropped > 0 {
 		l.steps = slices.Insert(l.steps, 1, Step{At: l.steps[1].At, Text: fmt.Sprintf("… %d earlier steps not shown", l.dropped), Course: l.course})
 	}
-	last := Step{At: time.Now(), Text: text, Course: l.course}
+	last := Step{At: time.Now(), Text: text, Course: l.course, Kind: kind}
 	l.emit(last)
 	return append(l.steps, last)
 }
@@ -160,18 +173,19 @@ func resultWithCourse(cfg Config, status Status, msg string) Result {
 func Run(ctx context.Context, cfg Config, client booker.ClientInterface) (Result, error) {
 	log := &stepLog{course: cfg.CourseID, onStep: cfg.OnStep}
 	r, err := run(ctx, cfg, client, log)
-	r.Steps = log.finish(stepSummary(r))
+	text, kind := stepSummary(r)
+	r.Steps = log.finish(text, kind)
 	return r, err
 }
 
-func stepSummary(r Result) string {
+func stepSummary(r Result) (string, StepKind) {
 	switch r.Status {
 	case StatusSuccess:
-		return "Done: booked."
+		return "Done: booked.", StepOK
 	case StatusCancelled:
-		return "Stopped: you cancelled the run."
+		return "Stopped: you cancelled the run.", ""
 	}
-	return "Done: nothing booked. " + r.Message
+	return "Done: nothing booked. " + r.Message, StepFail
 }
 
 func run(ctx context.Context, cfg Config, client booker.ClientInterface, log *stepLog) (Result, error) {
@@ -342,7 +356,7 @@ func runOnePass(ctx context.Context, client booker.ClientInterface, cfg *Config,
 				logger.String("course", slot.CourseID),
 				logger.Err(err))
 			log.lastReply = err.Error()
-			log.add("%s: could not check the slot (%v). Skipping it.", name, err)
+			log.addKind(StepFail, "%s: could not check the slot (%v). Skipping it.", name, err)
 			allReserved = false
 			continue
 		}
@@ -377,7 +391,7 @@ func runOnePass(ctx context.Context, client booker.ClientInterface, cfg *Config,
 			log.add("%s: waiting %s before booking (the club requires it).", name, cfg.Waits.CheckToBook)
 			if sleepCtx(ctx, cfg.Waits.CheckToBook) != nil {
 				if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-					log.add("%s: time ran out before the booking was sent. Try a longer timeout.", name)
+					log.addKind(StepFail, "%s: time ran out before the booking was sent. Try a longer timeout.", name)
 				}
 				logger.Warn(tag+" deadline hit before book sent",
 					logger.String("user", cfg.UserName),
@@ -389,7 +403,7 @@ func runOnePass(ctx context.Context, client booker.ClientInterface, cfg *Config,
 
 		bookingID, err := bookSlot(client, cfg, slot)
 		if err == nil {
-			log.add("%s: booked. Booking ID %s.", name, bookingID)
+			log.addKind(StepOK, "%s: booked. Booking ID %s.", name, bookingID)
 			res := successResult(cfg, slot, bookingID)
 			return &res, replyOther, nil
 		}
@@ -401,7 +415,7 @@ func runOnePass(ctx context.Context, client booker.ClientInterface, cfg *Config,
 			logger.String("course", slot.CourseID),
 			logger.Err(err))
 		log.lastReply = err.Error()
-		log.add("%s: booking failed: %s", name, err)
+		log.addKind(StepFail, "%s: booking failed: %s", name, err)
 		if r := classify(err.Error()); r == replyWindowClosed || r == replyRapid {
 			return nil, r, nil
 		}

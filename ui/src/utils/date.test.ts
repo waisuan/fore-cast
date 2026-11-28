@@ -17,6 +17,7 @@ import {
   todayIsoMalaysia,
   toApiDate,
   weekdayCodeForYmd,
+  isNearSchedulerFireMY,
 } from './date';
 
 describe('toApiDate', () => {
@@ -239,5 +240,14 @@ describe('weekdayCodeForYmd', () => {
     // returns NaN. The seg-parses-as-finite-numbers check earlier in the
     // function does not catch this — the explicit isNaN guard does.
     expect(weekdayCodeForYmd('300000-01-01')).toBeNull();
+  });
+});
+
+describe('isNearSchedulerFireMY', () => {
+  it('is true from 21:50 to 22:30 MYT only', () => {
+    expect(isNearSchedulerFireMY(new Date('2026-11-28T13:49:00Z'))).toBe(false); // 21:49
+    expect(isNearSchedulerFireMY(new Date('2026-11-28T13:50:00Z'))).toBe(true); // 21:50
+    expect(isNearSchedulerFireMY(new Date('2026-11-28T14:30:00Z'))).toBe(true); // 22:30
+    expect(isNearSchedulerFireMY(new Date('2026-11-28T14:31:00Z'))).toBe(false); // 22:31
   });
 });

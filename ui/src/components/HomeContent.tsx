@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import Link from 'next/link';
 import { api, ApiError, API_ENDPOINTS } from '@/utils/api';
 import {
@@ -8,6 +8,8 @@ import {
   courseForYmd,
   formatDateTimeMY,
   formatWeekdayDateMY,
+  isNearSchedulerFireMY,
+  isoToYmdMalaysia,
   nextSchedulerRunMY,
   otherCourse,
   SCHEDULER_FIRE_HOUR_MY,
@@ -16,7 +18,7 @@ import {
   weekdayCodeForYmd,
 } from '@/utils/date';
 import { useToast } from '@/contexts/ToastContext';
-import SchedulerRunningBanner from './SchedulerRunningBanner';
+import { CancelRunControl } from './SchedulerRunningBanner';
 import CourseOverrideBanner from './CourseOverrideBanner';
 import Spinner from './Spinner';
 import RunLog, { type RunStep } from './RunLog';
@@ -57,14 +59,66 @@ function LastRunCard({
         </time>
       </div>
       {message && <p className="mt-1 break-words">{message}</p>}
-      {steps.length > 0 && (
-        <div className="mt-2 rounded bg-white/70 px-3 pb-2 pt-1 dark:bg-gray-900/40">
-          <RunLog steps={steps} />
-        </div>
-      )}
-      <Link href="/history" className="mt-2 inline-block font-medium underline underline-offset-2">
+      {/* A run that booked nothing opens its log: the reason is what the member came for. */}
+      <RunLog steps={steps} defaultOpen={status !== 'success'} />
+      <Link href="/history" className="inline-flex min-h-11 items-center font-medium underline underline-offset-2">
         All runs in History
       </Link>
+    </section>
+  );
+}
+
+function elapsedLabel(ms: number): string {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+}
+
+/** The 22:00 race as it happens: what is being booked, how long it has run, and every step. */
+function LiveRunCard({
+  steps,
+  reconnecting,
+  cancelLoading,
+  onCancel,
+}: {
+  steps: RunStep[];
+  reconnecting: boolean;
+  cancelLoading: boolean;
+  onCancel: () => void;
+}) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const id = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, []);
+  const startedAt = steps[0]?.at;
+  // The scheduler books 7 days after the night it fires.
+  const bookingDay = formatWeekdayDateMY(addCalendarDaysYmd(isoToYmdMalaysia(startedAt ?? new Date(now).toISOString()), 7));
+  const courses = [...new Set(steps.map((s) => s.course).filter(Boolean))].sort();
+  return (
+    <section
+      aria-label="Run in progress"
+      className="rounded-lg border border-blue-200 bg-white px-4 py-3 text-sm dark:border-blue-800 dark:bg-gray-800"
+    >
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+        <h2 className="flex items-center gap-2 text-base font-semibold text-gray-900 dark:text-white">
+          <span aria-hidden="true" className="relative flex h-2.5 w-2.5">
+            <span className="absolute inline-flex h-full w-full rounded-full bg-blue-500 opacity-60 motion-safe:animate-ping" />
+            <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-blue-600" />
+          </span>
+          Booking {bookingDay}
+          {courses.length > 0 && ` on ${courses.join(' + ')}`}
+        </h2>
+        <span className="text-xs tabular-nums text-gray-600 dark:text-gray-400">
+          {reconnecting ? 'Reconnecting…' : `Running · ${startedAt ? elapsedLabel(now - new Date(startedAt).getTime()) : '0:00'}`}
+        </span>
+      </div>
+      <p className="mt-1 text-xs text-gray-600 dark:text-gray-400">
+        Manual booking is paused until this finishes. The result stays here and in History.
+      </p>
+      <RunLog steps={steps} live />
+      <div className="mt-1 flex justify-end text-gray-700 dark:text-gray-300">
+        <CancelRunControl cancelLoading={cancelLoading} onCancel={onCancel} />
+      </div>
     </section>
   );
 }
@@ -94,6 +148,9 @@ export default function HomeContent() {
   const [status, setStatus] = useState<PresetStatus | null>(null);
   const [cancelLoading, setCancelLoading] = useState(false);
   const [skipBusy, setSkipBusy] = useState(false);
+  const [reconnecting, setReconnecting] = useState(false);
+  const [announcement, setAnnouncement] = useState('');
+  const prevRunStatus = useRef<string | undefined>(undefined);
 
   const load = useCallback(
     async (opts?: { silent?: boolean }) => {
@@ -111,11 +168,15 @@ export default function HomeContent() {
           alt_course_days: Array.isArray(res.alt_course_days) ? res.alt_course_days : [],
           live_steps: Array.isArray(res.live_steps) ? res.live_steps : [],
         });
+        setReconnecting(false);
       } catch (e) {
-        setStatus(null);
-        if (!silent) {
-          addToast(e instanceof ApiError ? e.message : 'Failed to load status', 'error');
+        // A missed poll mid-run must not make the run vanish: keep the last status and say so.
+        if (silent) {
+          setReconnecting(true);
+          return;
         }
+        setStatus(null);
+        addToast(e instanceof ApiError ? e.message : 'Failed to load status', 'error');
       }
     },
     [addToast],
@@ -187,6 +248,16 @@ export default function HomeContent() {
 
   const schedulerRunning = last_run_status === 'running';
 
+  // The live log unmounts when the run ends, so announce the outcome separately for screen readers.
+  useEffect(() => {
+    const was = prevRunStatus.current;
+    prevRunStatus.current = last_run_status;
+    if (was === 'running' && last_run_status && last_run_status !== 'running') {
+      const label = (LAST_RUN_STYLE[last_run_status] ?? LAST_RUN_STYLE.failed).label;
+      setAnnouncement(`${label}. ${last_run_message ?? ''}`.trim());
+    }
+  }, [last_run_status, last_run_message]);
+
   // Next job preview: default course vs override; if the next fire is skipped, shift dates by one day.
   const upcoming = useMemo(() => {
     if (!enabled || schedulerRunning) return null;
@@ -230,23 +301,29 @@ export default function HomeContent() {
   ]);
 
   useEffect(() => {
-    if (!schedulerRunning) return;
+    if (schedulerRunning) {
+      const id = setInterval(() => void load({ silent: true }), 2000);
+      return () => clearInterval(id);
+    }
+    // Around fire time, watch for the run to start so a page opened at 21:58 still shows it live.
     const id = setInterval(() => {
-      void load({ silent: true });
-    }, 2000);
+      if (process.env.NEXT_PUBLIC_MOCK_RUN === 'live' || isNearSchedulerFireMY()) void load({ silent: true });
+    }, 5000);
     return () => clearInterval(id);
   }, [schedulerRunning, load]);
 
   return (
     <div className="space-y-4">
+      <p role="status" className="sr-only">
+        {announcement}
+      </p>
       {schedulerRunning && (
-        <section aria-label="Run in progress" className="space-y-2">
-          <SchedulerRunningBanner cancelLoading={cancelLoading} onCancel={cancelRun} />
-          <div className="rounded-lg border border-gray-200 bg-white px-4 py-3 dark:border-gray-700 dark:bg-gray-800">
-            <h2 className="text-sm font-semibold text-gray-900 dark:text-white">Live run log</h2>
-            <RunLog steps={status?.live_steps} live />
-          </div>
-        </section>
+        <LiveRunCard
+          steps={status?.live_steps ?? []}
+          reconnecting={reconnecting}
+          cancelLoading={cancelLoading}
+          onCancel={cancelRun}
+        />
       )}
       {showLastRun && (
         <LastRunCard

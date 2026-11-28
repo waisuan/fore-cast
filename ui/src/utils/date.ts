@@ -300,3 +300,14 @@ export function isoToYmdMalaysia(iso: string): string {
   if (isNaN(d.getTime())) return '';
   return ymdFromParts(MY_YMD_PARTS_FMT.formatToParts(d)) ?? '';
 }
+
+/** True from 5 min before the scheduler fires until 35 min after (MYT), when a run can start or be in progress. */
+export function isNearSchedulerFireMY(now: Date = new Date()): boolean {
+  const [h, m] = new Intl.DateTimeFormat('en-GB', { timeZone: MY_TIMEZONE, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+    .format(now)
+    .split(':')
+    .map(Number);
+  const mins = h * 60 + m;
+  const fire = SCHEDULER_FIRE_HOUR_MY * 60 + SCHEDULER_FIRE_MINUTE_MY;
+  return mins >= fire - 5 && mins <= fire + 35;
+}

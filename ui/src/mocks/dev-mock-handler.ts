@@ -1,4 +1,5 @@
 import type { NextRequest } from 'next/server';
+import { addCalendarDaysYmd, formatWeekdayDateMY, isoToYmdMalaysia } from '@/utils/date';
 import { NextResponse } from 'next/server';
 import {
   MOCK_SESSION_COOKIE,
@@ -40,6 +41,53 @@ type PresetPatch = Partial<
 const presetState: MockPreset = mockPresetFull();
 if (process.env.NEXT_PUBLIC_MOCK_PRESET_ENABLED === 'true') {
   presetState.enabled = true;
+}
+
+// NEXT_PUBLIC_MOCK_RUN=live: GET /preset replays a scripted dry run (BRC + PLC in parallel)
+// on a 40s loop: steps appear over the first 18s, then it shows as finished until the loop restarts.
+const SCRIPTED_RUN: { after: number; text: string; course?: string; kind?: 'ok' | 'fail' }[] = [
+  { after: 0, text: 'Logged in to the club.' },
+  { after: 0.4, text: 'Trying BRC and PLC at the same time.' },
+  { after: 1.2, text: 'BRC on Sat 5 Dec: 3 tee times before your 8:15 AM cutoff.', course: 'BRC' },
+  { after: 1.4, text: 'PLC on Sat 5 Dec: 2 tee times before your 8:15 AM cutoff.', course: 'PLC' },
+  { after: 2.5, text: 'Booking window not open yet; waiting 5s.', course: 'BRC' },
+  { after: 2.7, text: 'Booking window not open yet; waiting 5s.', course: 'PLC' },
+  { after: 7.6, text: '7:30 AM tee 1: open.', course: 'BRC' },
+  { after: 7.8, text: '7:37 AM tee 10: Reserved by another member.', course: 'PLC' },
+  { after: 8.0, text: '7:30 AM tee 1: waiting 3s before booking (the club requires it).', course: 'BRC' },
+  { after: 8.6, text: '7:45 AM tee 1: open.', course: 'PLC' },
+  { after: 8.8, text: '7:45 AM tee 1: waiting 3s before booking (the club requires it).', course: 'PLC' },
+  { after: 11.2, text: '7:30 AM tee 1: booking failed: Club rate limit hit.', course: 'BRC', kind: 'fail' },
+  { after: 11.4, text: 'Club rate limit hit; waiting 3s before trying again.', course: 'BRC' },
+  { after: 12.1, text: '7:45 AM tee 1: booked. Booking ID 884213.', course: 'PLC', kind: 'ok' },
+  { after: 14.5, text: '7:30 AM tee 1: booked. Booking ID 884219.', course: 'BRC', kind: 'ok' },
+];
+const RUN_SECONDS = 18;
+const LOOP_SECONDS = 40;
+let firstRequestAt: number | null = null;
+
+function simulatedRun(): MockPreset {
+  firstRequestAt ??= Date.now();
+  const loopMs = LOOP_SECONDS * 1000;
+  const startedAt = Date.now() - ((Date.now() - firstRequestAt) % loopMs);
+  const elapsed = (Date.now() - startedAt) / 1000;
+  // Name the real booking day (7 days after the run) so the script matches the Home header.
+  const day = formatWeekdayDateMY(addCalendarDaysYmd(isoToYmdMalaysia(new Date(startedAt).toISOString()), 7)).replace(',', '');
+  const live_steps = SCRIPTED_RUN.filter((s) => s.after <= elapsed).map((s) => ({
+    at: new Date(startedAt + s.after * 1000).toISOString(),
+    text: s.text.replace('Sat 5 Dec', day),
+    course: s.course,
+    kind: s.kind,
+  }));
+  const done = elapsed >= RUN_SECONDS;
+  return {
+    ...presetState,
+    enabled: true,
+    live_steps,
+    last_run_status: done ? 'success' : 'running',
+    last_run_message: done ? `Booked BRC 7:30 AM and PLC 7:45 AM on ${day}.` : '',
+    last_run_at: done ? new Date(startedAt + RUN_SECONDS * 1000).toISOString() : null,
+  };
 }
 
 function mergePresetUpdate(body: PresetPatch) {
@@ -112,6 +160,7 @@ export async function handleDevMockRequest(req: NextRequest): Promise<Response> 
   }
 
   if (segs[0] === 'preset' && segs.length === 1 && method === 'GET') {
+    if (process.env.NEXT_PUBLIC_MOCK_RUN === 'live') return json(simulatedRun());
     return json(presetState);
   }
 
