@@ -733,7 +733,7 @@ func TestStepLog_CapsAndKeepsSummary(t *testing.T) {
 	for i := 0; i < maxSteps+5; i++ {
 		l.add("step %d", i)
 	}
-	steps := l.finish("Done.")
+	steps := l.finish("Done.", "")
 	require.Len(t, steps, maxSteps+2)
 	assert.Equal(t, "step 0", steps[0].Text)
 	assert.Equal(t, "… 5 earlier steps not shown", steps[1].Text)
@@ -769,4 +769,10 @@ func TestRun_OnStepStreamsEveryStepWithCourse(t *testing.T) {
 		assert.Equal(t, "PLC", s.Course)
 	}
 	assert.Equal(t, "Done: booked.", live[len(live)-1].Text)
+	var kinds []StepKind
+	for _, s := range live {
+		kinds = append(kinds, s.Kind)
+	}
+	// slot count, open, booked, summary
+	assert.Equal(t, []StepKind{"", "", StepOK, StepOK}, kinds, "only outcome lines carry a kind")
 }

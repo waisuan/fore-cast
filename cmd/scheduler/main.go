@@ -176,7 +176,7 @@ func processPreset(d *deps.Dependencies, p preset.Preset) error {
 		updateRunDone(d.Preset, p.UserName, status, msg)
 	}
 	fail := func(msg string) {
-		live.add(runner.Step{At: time.Now(), Text: "Stopped: " + msg})
+		live.add(runner.Step{At: time.Now(), Text: "Stopped: " + msg, Kind: runner.StepFail})
 		finish(preset.RunStatusFailed, msg)
 	}
 
