@@ -57,9 +57,9 @@ type Config struct {
 	// window-closed and rapid waits replace it.
 	RetryInterval time.Duration
 	Waits         Waits
-	// RefreshToken is called after CODE103 so the run can continue with a new
-	// session. Nil means fail on the first invalid token.
-	RefreshToken func(ctx context.Context) (string, error)
+	// RefreshToken is called after CODE103 with the token that just failed, so
+	// the run can continue with a new session. Nil means fail on the first invalid token.
+	RefreshToken func(ctx context.Context, stale string) (string, error)
 	// OnStep, when set, receives each run-log step as it happens (live view).
 	// It runs on the booking path, so it must not block.
 	OnStep func(Step)
@@ -289,7 +289,7 @@ func tryRefreshToken(ctx context.Context, cfg *Config) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	tok, err := cfg.RefreshToken(ctx)
+	tok, err := cfg.RefreshToken(ctx, cfg.Token)
 	if err == nil && tok == "" {
 		err = booker.ErrInvalidToken
 	}
