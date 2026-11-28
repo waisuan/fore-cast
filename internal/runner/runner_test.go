@@ -439,7 +439,7 @@ func TestRun_InvalidToken_RefreshThenBooks(t *testing.T) {
 	mock := booker.NewMockClientInterface(ctrl)
 	cfg := baseCfg("tok")
 	cfg.RetryInterval = time.Millisecond
-	cfg.RefreshToken = func(context.Context) (string, error) {
+	cfg.RefreshToken = func(context.Context, string) (string, error) {
 		return "tok2", nil
 	}
 
@@ -470,7 +470,7 @@ func TestRun_InvalidToken_GetSlots_RefreshThenBooks(t *testing.T) {
 
 	mock := booker.NewMockClientInterface(ctrl)
 	cfg := baseCfg("tok")
-	cfg.RefreshToken = func(context.Context) (string, error) {
+	cfg.RefreshToken = func(context.Context, string) (string, error) {
 		return "tok2", nil
 	}
 
@@ -584,7 +584,7 @@ func TestRun_RapidBackoff_KeptAcrossTokenRefresh(t *testing.T) {
 	cfg := baseCfg("tok")
 	cfg.RetryInterval = time.Millisecond
 	cfg.Waits.RapidInitial = 2 * time.Millisecond
-	cfg.RefreshToken = func(context.Context) (string, error) { return "tok", nil }
+	cfg.RefreshToken = func(context.Context, string) (string, error) { return "tok", nil }
 
 	slots := []booker.TeeTimeSlot{
 		{CourseID: "PLC", TeeTime: "1899-12-30T07:00:00", Session: "1", TeeBox: booker.StringOrNumber("1")},

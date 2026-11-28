@@ -1,8 +1,10 @@
 package handlers
 
 import (
+	"crypto/subtle"
 	"encoding/json"
 	"net/http"
+	"time"
 
 	"github.com/waisuan/alfred/internal/context"
 	"github.com/waisuan/alfred/internal/credentials"
@@ -16,6 +18,7 @@ type AuthHandler struct {
 	Credentials   credentials.Service
 	Store         *session.Store
 	EncryptionKey string
+	limiter       loginLimiter
 }
 
 // LoginRequest is the body for POST /api/v1/auth/login.
@@ -58,6 +61,10 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid credentials", http.StatusUnauthorized)
 		return
 	}
+	if !h.limiter.allow(req.Username, time.Now()) {
+		http.Error(w, "too many failed logins; try again in 15 minutes", http.StatusTooManyRequests)
+		return
+	}
 	if h.EncryptionKey == "" {
 		http.Error(w, "encryption key not configured", http.StatusInternalServerError)
 		return
@@ -67,10 +74,11 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	if storedPassword != req.Password {
+	if subtle.ConstantTimeCompare([]byte(storedPassword), []byte(req.Password)) != 1 {
 		http.Error(w, "invalid credentials", http.StatusUnauthorized)
 		return
 	}
+	h.limiter.reset(req.Username)
 	sid, err := h.Store.Create(req.Username)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)

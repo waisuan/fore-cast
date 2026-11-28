@@ -260,7 +260,6 @@ func processPreset(d *deps.Dependencies, p preset.Preset) error {
 		retryInterval = preset.MinRetryIntervalDuration
 	}
 
-	var loginMu sync.Mutex
 	baseCfg := runner.Config{
 		UserName:      p.UserName,
 		Token:         token,
@@ -269,18 +268,7 @@ func processPreset(d *deps.Dependencies, p preset.Preset) error {
 		RetryInterval: retryInterval,
 		Waits:         runner.DefaultWaits,
 		OnStep:        live.add,
-		RefreshToken: func(ctx context.Context) (string, error) {
-			if err := ctx.Err(); err != nil {
-				return "", err
-			}
-			loginMu.Lock()
-			defer loginMu.Unlock()
-			tok, err := d.Booker.Login(p.UserName, password)
-			if err != nil {
-				return "", err
-			}
-			return tok, nil
-		},
+		RefreshToken:  sharedRefresh(token, func() (string, error) { return d.Booker.Login(p.UserName, password) }),
 	}
 
 	runCtx, cancelRun := context.WithTimeout(context.Background(), timeout)
@@ -480,6 +468,31 @@ func txnDateFromConfig(cfg *deps.Config) string {
 			logger.String("expected", "YYYY/MM/DD"))
 	}
 	return slotutil.DateOneWeekAhead()
+}
+
+// sharedRefresh gives all course workers of one run a single club session.
+// Each club login invalidates the previous token, so a worker whose stale
+// token was already replaced by another worker gets that token back instead
+// of logging in again (which would log the other worker out).
+func sharedRefresh(first string, login func() (string, error)) func(ctx context.Context, stale string) (string, error) {
+	var mu sync.Mutex
+	cur := first
+	return func(ctx context.Context, stale string) (string, error) {
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		if cur != stale {
+			return cur, nil
+		}
+		tok, err := login()
+		if err != nil {
+			return "", err
+		}
+		cur = tok
+		return tok, nil
+	}
 }
 
 func logAttempt(svc history.Service, p preset.Preset, txnDate string, result runner.Result) {

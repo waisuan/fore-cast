@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
@@ -389,4 +390,27 @@ func TestProcessPreset_UserCancelEndsCancelled(t *testing.T) {
 	err = processPreset(d, p)
 	assert.ErrorIs(t, err, errRunCancelled)
 	assert.Less(t, time.Since(start), 5*time.Second, "cancel must stop the run promptly")
+}
+
+// Regression: BRC and PLC both hit CODE103 on the same token. Only one may log
+// in; the other must reuse the new token, or each login logs the other out.
+func TestSharedRefresh_OneLoginPerStaleToken(t *testing.T) {
+	t.Parallel()
+	logins := 0
+	refresh := sharedRefresh("t0", func() (string, error) {
+		logins++
+		return fmt.Sprintf("t%d", logins), nil
+	})
+	ctx := context.Background()
+	a, err := refresh(ctx, "t0")
+	assert.NoError(t, err)
+	b, err := refresh(ctx, "t0") // second worker, same stale token
+	assert.NoError(t, err)
+	assert.Equal(t, "t1", a)
+	assert.Equal(t, "t1", b)
+	assert.Equal(t, 1, logins)
+
+	c, _ := refresh(ctx, "t1") // the new token expires later: log in again
+	assert.Equal(t, "t2", c)
+	assert.Equal(t, 2, logins)
 }
