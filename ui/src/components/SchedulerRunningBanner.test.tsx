@@ -28,6 +28,16 @@ describe('SchedulerRunningBanner', () => {
     expect(onCancel).not.toHaveBeenCalled();
   });
 
+  it('does not ask again after confirming while the run is still stopping', () => {
+    const onCancel = vi.fn();
+    const { rerender } = render(<SchedulerRunningBanner cancelLoading={false} onCancel={onCancel} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel run' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Yes, stop it' }));
+    rerender(<SchedulerRunningBanner cancelLoading onCancel={onCancel} />);
+    rerender(<SchedulerRunningBanner cancelLoading={false} onCancel={onCancel} />);
+    expect(screen.queryByText('Stop this run?')).not.toBeInTheDocument();
+  });
+
   it('shows Stopping… while the cancel is in flight', () => {
     render(<SchedulerRunningBanner cancelLoading onCancel={vi.fn()} />);
     expect(screen.getByText('Stopping…')).toBeInTheDocument();

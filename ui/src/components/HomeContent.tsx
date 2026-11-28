@@ -7,6 +7,7 @@ import {
   addCalendarDaysYmd,
   courseForYmd,
   formatDateTimeMY,
+  formatElapsed,
   formatWeekdayDateMY,
   isNearSchedulerFireMY,
   isoToYmdMalaysia,
@@ -68,11 +69,6 @@ function LastRunCard({
   );
 }
 
-function elapsedLabel(ms: number): string {
-  const s = Math.max(0, Math.floor(ms / 1000));
-  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
-}
-
 /** The 22:00 race as it happens: what is being booked, how long it has run, and every step. */
 function LiveRunCard({
   steps,
@@ -109,7 +105,7 @@ function LiveRunCard({
           {courses.length > 0 && ` on ${courses.join(' + ')}`}
         </h2>
         <span className="text-xs tabular-nums text-gray-600 dark:text-gray-400">
-          {reconnecting ? 'Reconnecting…' : `Running · ${startedAt ? elapsedLabel(now - new Date(startedAt).getTime()) : '0:00'}`}
+          {reconnecting ? 'Reconnecting…' : `Running · ${startedAt ? formatElapsed(now - new Date(startedAt).getTime()) : '0:00'}`}
         </span>
       </div>
       <p className="mt-1 text-xs text-gray-600 dark:text-gray-400">
@@ -306,11 +302,12 @@ export default function HomeContent() {
       return () => clearInterval(id);
     }
     // Around fire time, watch for the run to start so a page opened at 21:58 still shows it live.
+    if (!enabled) return;
     const id = setInterval(() => {
       if (process.env.NEXT_PUBLIC_MOCK_RUN === 'live' || isNearSchedulerFireMY()) void load({ silent: true });
     }, 5000);
     return () => clearInterval(id);
-  }, [schedulerRunning, load]);
+  }, [schedulerRunning, enabled, load]);
 
   return (
     <div className="space-y-4">
