@@ -48,8 +48,8 @@ if (process.env.NEXT_PUBLIC_MOCK_PRESET_ENABLED === 'true') {
 const SCRIPTED_RUN: { after: number; text: string; course?: string; kind?: 'ok' | 'fail' }[] = [
   { after: 0, text: 'Logged in to the club.' },
   { after: 0.4, text: 'Trying BRC and PLC at the same time.' },
-  { after: 1.2, text: 'BRC on Sat 5 Dec: 3 tee times before your 8:15 AM cutoff.', course: 'BRC' },
-  { after: 1.4, text: 'PLC on Sat 5 Dec: 2 tee times before your 8:15 AM cutoff.', course: 'PLC' },
+  { after: 1.2, text: 'BRC on {day}: 3 tee times before your 8:15 AM cutoff.', course: 'BRC' },
+  { after: 1.4, text: 'PLC on {day}: 2 tee times before your 8:15 AM cutoff.', course: 'PLC' },
   { after: 2.5, text: 'Booking window not open yet; waiting 5s.', course: 'BRC' },
   { after: 2.7, text: 'Booking window not open yet; waiting 5s.', course: 'PLC' },
   { after: 7.6, text: '7:30 AM tee 1: open.', course: 'BRC' },
@@ -75,7 +75,7 @@ function simulatedRun(): MockPreset {
   const day = formatWeekdayDateMY(addCalendarDaysYmd(isoToYmdMalaysia(new Date(startedAt).toISOString()), 7)).replace(',', '');
   const live_steps = SCRIPTED_RUN.filter((s) => s.after <= elapsed).map((s) => ({
     at: new Date(startedAt + s.after * 1000).toISOString(),
-    text: s.text.replace('Sat 5 Dec', day),
+    text: s.text.replace('{day}', day),
     course: s.course,
     kind: s.kind,
   }));

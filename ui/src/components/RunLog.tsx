@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { formatTimeSecMY } from '@/utils/date';
+import { formatElapsed, formatTimeSecMY } from '@/utils/date';
 
 export interface RunStep {
   at: string;
@@ -11,11 +11,6 @@ export interface RunStep {
   kind?: 'ok' | 'fail';
 }
 
-/** "0:07" since the first step: the run lasts seconds, so offsets read faster than clock times. */
-function offset(at: string, start: string): string {
-  const s = Math.max(0, Math.round((new Date(at).getTime() - new Date(start).getTime()) / 1000));
-  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
-}
 
 function KindIcon({ kind }: { kind: 'ok' | 'fail' }) {
   return (
@@ -73,7 +68,8 @@ function StepList({ steps, live }: { steps: RunStep[]; live?: boolean }) {
               title={formatTimeSecMY(s.at)}
               className="w-9 shrink-0 text-right text-xs font-normal leading-5 tabular-nums opacity-75"
             >
-              {start ? offset(s.at, start) : ''}
+              {/* Offset from the first step: the run lasts seconds, so it reads faster than clock times. */}
+              {start ? formatElapsed(new Date(s.at).getTime() - new Date(start).getTime()) : ''}
             </time>
             {s.kind ? <KindIcon kind={s.kind} /> : <span aria-hidden="true" className="w-4 shrink-0" />}
             <span className="min-w-0 break-words">

@@ -48,7 +48,11 @@ export function CancelRunControl({ cancelLoading, onCancel }: SchedulerRunningBa
       <span className="font-medium">Stop this run?</span>
       <button
         type="button"
-        onClick={onCancel}
+        onClick={() => {
+          // The run stays "running" until the scheduler sees the cancel; don't ask again meanwhile.
+          setConfirming(false);
+          onCancel();
+        }}
         className="inline-flex min-h-11 items-center rounded px-3 font-medium text-red-700 underline underline-offset-2 hover:bg-red-50 dark:text-red-300 dark:hover:bg-red-950/40"
       >
         Yes, stop it

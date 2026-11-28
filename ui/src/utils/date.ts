@@ -301,6 +301,12 @@ export function isoToYmdMalaysia(iso: string): string {
   return ymdFromParts(MY_YMD_PARTS_FMT.formatToParts(d)) ?? '';
 }
 
+/** "0:08": minutes and seconds, for run timers and log offsets. */
+export function formatElapsed(ms: number): string {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+}
+
 /** True from 5 min before the scheduler fires until 35 min after (MYT), when a run can start or be in progress. */
 export function isNearSchedulerFireMY(now: Date = new Date()): boolean {
   const [h, m] = new Intl.DateTimeFormat('en-GB', { timeZone: MY_TIMEZONE, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
