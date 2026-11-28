@@ -263,6 +263,21 @@ func (s *PresetHandlerSuite) TestSavePreset_InvalidBookingOpen() {
 	s.Assert().Equal(http.StatusBadRequest, rec.Code)
 }
 
+func (s *PresetHandlerSuite) TestSavePreset_RejectsBadCutoffOrCourse() {
+	for _, r := range []PresetRequest{
+		{Cutoff: "8.15", Timeout: "10m"},
+		{Cutoff: "8:15", Course: "XYZ", Timeout: "10m"},
+	} {
+		s.mockSvc.EXPECT().GetPreset("u").Return(nil, nil)
+		body, _ := json.Marshal(r)
+		req := httptest.NewRequest(http.MethodPut, "/api/v1/preset", bytes.NewReader(body))
+		req = req.WithContext(context.WithUser(req.Context(), s.user))
+		rec := httptest.NewRecorder()
+		s.handler.SavePreset(rec, req)
+		s.Assert().Equal(http.StatusBadRequest, rec.Code, "%+v", r)
+	}
+}
+
 func (s *PresetHandlerSuite) TestSavePreset_InvalidRetryInterval_FallsBackToDefault() {
 	s.mockSvc.EXPECT().GetPreset("u").Return(nil, nil)
 	s.mockSvc.EXPECT().

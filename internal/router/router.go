@@ -13,7 +13,6 @@ import (
 func New(d *deps.Dependencies) http.Handler {
 	r := mux.NewRouter()
 	r.Use(middlewares.Logging())
-	r.Use(middlewares.CORS)
 	r.Use(middlewares.BodyLimit)
 	r.Use(middlewares.ErrorMask())
 
@@ -60,6 +59,7 @@ func New(d *deps.Dependencies) http.Handler {
 	member.HandleFunc("/preset/skip-next", presetHandler.SkipNextRun).Methods(http.MethodPost, http.MethodDelete)
 
 	bookerAPI := member.PathPrefix("").Subrouter()
+	bookerAPI.Use(middlewares.BlockDuringRun(d.Preset))
 	bookerAPI.Use(middlewares.TokenRefresh(d.Booker, d.Credentials, d.Config.EncryptionKey))
 	slotsHandler := &handlers.SlotsHandler{Booker: d.Booker}
 	bookerAPI.HandleFunc("/slots", slotsHandler.Slots).Methods(http.MethodGet)
