@@ -61,8 +61,9 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid credentials", http.StatusUnauthorized)
 		return
 	}
+	// Same reply as a wrong password: a distinct "locked" reply would reveal which usernames exist.
 	if !h.limiter.allow(req.Username, time.Now()) {
-		http.Error(w, "too many failed logins; try again in 15 minutes", http.StatusTooManyRequests)
+		http.Error(w, "invalid credentials", http.StatusUnauthorized)
 		return
 	}
 	if h.EncryptionKey == "" {
