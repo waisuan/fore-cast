@@ -97,6 +97,12 @@ func run(d *deps.Dependencies) error {
 		logger.Info("no enabled presets found, nothing to do")
 		return nil
 	}
+	presets, dupes := dedupeClubAccounts(presets)
+	for _, p := range dupes {
+		msg := "skipped: another enabled preset uses the same club account; only one can run"
+		logger.Warn("skipping duplicate club account", logger.String("user", p.UserName))
+		updateRunDone(d.Preset, p.UserName, preset.RunStatusFailed, msg)
+	}
 
 	if d.Config.BookerDryRun {
 		logger.Info("dry-run: booker api mocked", logger.String("scenario", d.Config.BookerDryRunScenario))
@@ -564,6 +570,28 @@ func (l *liveLog) add(s runner.Step) {
 func (l *liveLog) close() {
 	close(l.ch)
 	<-l.done
+}
+
+// dedupeClubAccounts keeps one preset per club account. Club usernames are
+// case-insensitive, so "M1-0" and "m1-0" are one account: run together, each
+// login invalidates the other's token and they trip the club's rapid lock.
+// The most recently updated preset wins; the rest are returned as dupes.
+func dedupeClubAccounts(presets []preset.Preset) (keep, dupes []preset.Preset) {
+	winner := map[string]int{}
+	for i, p := range presets {
+		k := strings.ToLower(strings.TrimSpace(p.UserName))
+		if j, ok := winner[k]; !ok || p.UpdatedAt.After(presets[j].UpdatedAt) {
+			winner[k] = i
+		}
+	}
+	for i, p := range presets {
+		if winner[strings.ToLower(strings.TrimSpace(p.UserName))] == i {
+			keep = append(keep, p)
+		} else {
+			dupes = append(dupes, p)
+		}
+	}
+	return keep, dupes
 }
 
 func updateRunDone(svc preset.Service, userName string, status preset.RunStatus, message string) {

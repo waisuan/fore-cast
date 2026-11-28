@@ -309,3 +309,33 @@ func TestLiveLog_AddNeverBlocks(t *testing.T) {
 	close(release)
 	l.close()
 }
+
+// Regression for the 2026-11-28 run: two presets for one club account, differing
+// only in username case, ran together and invalidated each other's session.
+func TestDedupeClubAccounts_KeepsNewestPerCaseInsensitiveUser(t *testing.T) {
+	t.Parallel()
+	now := time.Now()
+	presets := []preset.Preset{
+		{UserName: "M1-0", UpdatedAt: now},
+		{UserName: "m1-0", UpdatedAt: now.Add(-time.Hour)},
+		{UserName: "other", UpdatedAt: now.Add(-time.Hour)},
+	}
+	keep, dupes := dedupeClubAccounts(presets)
+	assert.Equal(t, []string{"M1-0", "other"}, userNames(keep))
+	assert.Equal(t, []string{"m1-0"}, userNames(dupes))
+}
+
+func TestDedupeClubAccounts_NoDupes(t *testing.T) {
+	t.Parallel()
+	keep, dupes := dedupeClubAccounts([]preset.Preset{{UserName: "a"}, {UserName: "b"}})
+	assert.Equal(t, []string{"a", "b"}, userNames(keep))
+	assert.Empty(t, dupes)
+}
+
+func userNames(ps []preset.Preset) []string {
+	var out []string
+	for _, p := range ps {
+		out = append(out, p.UserName)
+	}
+	return out
+}
