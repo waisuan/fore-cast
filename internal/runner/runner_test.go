@@ -637,7 +637,7 @@ func TestClassify(t *testing.T) {
 		"Your account is temporarily locked":                                 replyRapid,
 		"Flight time will be open after 10pm":                                replyWindowClosed,
 		"Booking is not allowed during this time range":                      replyWindowClosed,
-		"This Flight Is Blocked":                                             replyOther,
+		"This Flight Is Blocked":                                             replyReserved,
 		"":                                                                   replyOther,
 	}
 	for reason, want := range cases {
@@ -705,12 +705,11 @@ func TestRun_StepsExplainTimeout(t *testing.T) {
 	}
 	mock.EXPECT().GetTeeTimeSlots("tok", "PLC", "2026/03/04").Return(slots, nil)
 	mock.EXPECT().CheckTeeTimeStatus("tok", gomock.Any()).Return(&booker.CheckTeeTimeStatusResponse{Status: false, Reason: "This Flight Is Blocked"}, nil)
-	mock.EXPECT().BookTeeTime("tok", gomock.Any(), false).Return(&booker.BookingResponse{Reason: "Tee Time was not reserve"}, nil)
 	mock.EXPECT().CheckTeeTimeStatus("tok", gomock.Any()).Return(&booker.CheckTeeTimeStatusResponse{Status: true}, nil)
 
 	result, err := Run(testCtx(t, 50*time.Millisecond), cfg, mock)
 	require.Error(t, err)
-	assert.Equal(t, "[PLC] no slot booked — last club reply: Tee Time was not reserve", result.Message)
+	assert.Equal(t, "[PLC] no slot booked — last club reply: This Flight Is Blocked", result.Message)
 
 	var texts []string
 	for _, s := range result.Steps {
@@ -719,11 +718,10 @@ func TestRun_StepsExplainTimeout(t *testing.T) {
 	assert.Equal(t, []string{
 		"PLC on Wed 4 Mar: 2 tee times before your 8:15 AM cutoff.",
 		"7:00 AM tee 1: This Flight Is Blocked",
-		"7:00 AM tee 1: booking failed: Tee Time was not reserve",
 		"7:08 AM tee 10: open.",
 		"7:08 AM tee 10: waiting 1s before booking (the club requires it).",
 		"7:08 AM tee 10: time ran out before the booking was sent. Try a longer timeout.",
-		"Done: nothing booked. [PLC] no slot booked — last club reply: Tee Time was not reserve",
+		"Done: nothing booked. [PLC] no slot booked — last club reply: This Flight Is Blocked",
 	}, texts)
 }
 
@@ -775,4 +773,64 @@ func TestRun_OnStepStreamsEveryStepWithCourse(t *testing.T) {
 	}
 	// slot count, open, booked, summary
 	assert.Equal(t, []StepKind{"", "", StepOK, StepOK}, kinds, "only outcome lines carry a kind")
+}
+
+// Replays the 2–4 Dec 2026 production runs: the first slot is held by another
+// member ("Flight Is Blocked") and the next check hits the rate limit. The
+// blocked slot must not be booked or re-checked, so the retry pass goes
+// straight to the backup slot.
+func TestRun_BlockedSlotSkippedAcrossPasses(t *testing.T) {
+	t.Parallel()
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	mock := booker.NewMockClientInterface(ctrl)
+	cfg := baseCfg("tok")
+	cfg.Waits = Waits{RapidInitial: time.Millisecond}
+
+	slots := []booker.TeeTimeSlot{
+		{CourseID: "PLC", TeeTime: "1899-12-30T07:37:00", Session: "Morning", TeeBox: booker.StringOrNumber("1")},
+		{CourseID: "PLC", TeeTime: "1899-12-30T07:38:00", Session: "Morning", TeeBox: booker.StringOrNumber("10")},
+	}
+	replies := []*booker.CheckTeeTimeStatusResponse{
+		{Status: false, Reason: "This Flight Is Blocked"},
+		{Status: false, Reason: "Rapid attempts detected. Please wait a moment before trying again."},
+		{Status: true},
+	}
+	var checked []string
+	mock.EXPECT().GetTeeTimeSlots("tok", "PLC", "2026/03/04").Return(slots, nil)
+	mock.EXPECT().CheckTeeTimeStatus("tok", gomock.Any()).Times(len(replies)).DoAndReturn(
+		func(_ string, in booker.GolfCheckTeeTimeStatusInput) (*booker.CheckTeeTimeStatusResponse, error) {
+			checked = append(checked, in.TeeTime[11:16])
+			return replies[len(checked)-1], nil
+		})
+	mock.EXPECT().BookTeeTime("tok", gomock.Any(), false).Times(1).
+		Return(&booker.BookingResponse{Status: true, Result: []booker.BookingResultItem{{Status: true, BookingID: "B1"}}}, nil)
+
+	result, err := Run(testCtx(t, defaultTestTimeout), cfg, mock)
+	require.NoError(t, err)
+	assert.Equal(t, StatusSuccess, result.Status)
+	assert.Equal(t, "1899-12-30T07:38:00", result.TeeTime)
+	assert.Equal(t, []string{"07:37", "07:38", "07:38"}, checked, "blocked 07:37 must not be re-checked")
+}
+
+// When every slot is blocked or reserved the run ends at once instead of
+// retrying until timeout.
+func TestRun_AllBlocked_EndsWithoutBooking(t *testing.T) {
+	t.Parallel()
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	mock := booker.NewMockClientInterface(ctrl)
+	slots := []booker.TeeTimeSlot{
+		{CourseID: "PLC", TeeTime: "1899-12-30T07:37:00", Session: "Morning", TeeBox: booker.StringOrNumber("1")},
+	}
+	mock.EXPECT().GetTeeTimeSlots("tok", "PLC", "2026/03/04").Return(slots, nil)
+	mock.EXPECT().CheckTeeTimeStatus("tok", gomock.Any()).
+		Return(&booker.CheckTeeTimeStatusResponse{Status: false, Reason: "This Flight Is Blocked"}, nil).Times(1)
+
+	result, err := Run(testCtx(t, defaultTestTimeout), baseCfg("tok"), mock)
+	require.Error(t, err)
+	assert.Equal(t, StatusFailed, result.Status)
+	assert.Contains(t, err.Error(), "already reserved")
 }

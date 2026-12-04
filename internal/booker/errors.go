@@ -45,8 +45,12 @@ func UserFacingReason(reason, fallback string) string {
 	return "Booking failed."
 }
 
-// IsReserved reports a club reply saying the flight is already taken.
-func IsReserved(reason string) bool { return containsFold(reason, "already been reserved") }
+// IsReserved reports a club reply saying the flight is already taken, or held
+// by another member mid-booking ("Flight Is Blocked"), which turns into
+// "already been reserved" seconds later.
+func IsReserved(reason string) bool {
+	return containsFold(reason, "already been reserved", "flight is blocked")
+}
 
 // IsRapidLock reports a club reply saying the account is rate-limited.
 func IsRapidLock(reason string) bool {
