@@ -530,11 +530,10 @@ export default function SettingsPage() {
             id="altCourseDaysHelp"
             className="mb-3 text-xs text-gray-500 dark:text-gray-400"
           >
-            On selected weekdays, also try to book on the <em>other</em> course in parallel &mdash;
-            i.e. PLC on a BRC day, and vice versa. Both attempts run to completion, so it&rsquo;s
-            possible to book on both courses for the same day &mdash; if that happens, cancel
-            whichever one you don&rsquo;t want in My bookings. <strong>Skipped while a course
-            override is active</strong> (the override wins).
+            On selected weekdays, if nothing is booked on the day&rsquo;s course, try the{' '}
+            <em>other</em> course next &mdash; i.e. PLC on a BRC day, and vice versa. Courses are
+            tried one after another, so you get at most one booking. <strong>Skipped while a
+            course override is active</strong> (the override wins).
           </p>
           <div className="flex flex-wrap gap-1" role="group" aria-label="Alt-course weekdays">
             {WEEKDAY_CODES_BY_DAY.map((code) => {

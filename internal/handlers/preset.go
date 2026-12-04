@@ -51,8 +51,8 @@ type PresetResponse struct {
 	OverrideUntil  *string `json:"override_until"`
 	SkipNextRun    bool    `json:"skip_next_run"`
 	// AltCourseDays is the list of weekday codes (e.g. ["MON","SAT"]) on which
-	// the scheduler will also try to book on the OPPOSITE course in parallel
-	// with the primary. Empty disables the feature; suppressed when a course
+	// the scheduler tries the OPPOSITE course after the primary if the
+	// primary booked nothing. Empty disables the feature; suppressed when a course
 	// override is active. Omitted from the JSON response when unset (matches
 	// the convention used by OverrideUntil / LastRunAt).
 	AltCourseDays []string `json:"alt_course_days,omitempty"`

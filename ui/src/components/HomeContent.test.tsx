@@ -77,7 +77,7 @@ describe('HomeContent upcoming banner — alt course sub-line', () => {
     vi.useRealTimers();
   });
 
-  it('shows "Also trying <alt> in parallel." when the booking weekday is opted in', async () => {
+  it('shows "If nothing is booked, tries <alt> next." when the booking weekday is opted in', async () => {
     vi.mocked(api.get).mockResolvedValue(basePayload({ alt_course_days: ['SAT'] }));
 
     renderHome();
@@ -85,7 +85,7 @@ describe('HomeContent upcoming banner — alt course sub-line', () => {
     await waitFor(() => {
       expect(screen.getByText(/Next auto-booking:/i)).toBeInTheDocument();
     });
-    const alt = screen.getByText(/Also trying/i);
+    const alt = screen.getByText(/If nothing is booked, tries/i);
     expect(alt).toBeInTheDocument();
     expect(alt.textContent).toMatch(/BRC/);
   });
@@ -98,7 +98,7 @@ describe('HomeContent upcoming banner — alt course sub-line', () => {
     await waitFor(() => {
       expect(screen.getByText(/Next auto-booking:/i)).toBeInTheDocument();
     });
-    expect(screen.queryByText(/Also trying/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/If nothing is booked, tries/i)).not.toBeInTheDocument();
   });
 
   it('omits the alt sub-line when an override is active for the next fire', async () => {
@@ -118,7 +118,7 @@ describe('HomeContent upcoming banner — alt course sub-line', () => {
       expect(screen.getByText(/Next auto-booking:/i)).toBeInTheDocument();
     });
     expect(screen.getByText(/\(override\)/i)).toBeInTheDocument();
-    expect(screen.queryByText(/Also trying/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/If nothing is booked, tries/i)).not.toBeInTheDocument();
   });
 
   it('omits the alt sub-line when alt_course_days is empty', async () => {
@@ -129,7 +129,7 @@ describe('HomeContent upcoming banner — alt course sub-line', () => {
     await waitFor(() => {
       expect(screen.getByText(/Next auto-booking:/i)).toBeInTheDocument();
     });
-    expect(screen.queryByText(/Also trying/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/If nothing is booked, tries/i)).not.toBeInTheDocument();
   });
 
   it('also shows the alt sub-line in the skipped variant', async () => {
@@ -144,7 +144,7 @@ describe('HomeContent upcoming banner — alt course sub-line', () => {
     await waitFor(() => {
       expect(screen.getByText(/upcoming auto-booking run is/i)).toBeInTheDocument();
     });
-    const alt = screen.getByText(/Also trying/i);
+    const alt = screen.getByText(/If nothing is booked, tries/i);
     expect(alt).toBeInTheDocument();
     expect(alt.textContent).toMatch(/PLC/);
   });
@@ -162,7 +162,7 @@ describe('HomeContent upcoming banner — alt course sub-line', () => {
       expect(screen.getByRole('button', { name: /cancel run/i })).toBeInTheDocument();
     });
     expect(screen.queryByText(/Next auto-booking:/i)).not.toBeInTheDocument();
-    expect(screen.queryByText(/Also trying/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/If nothing is booked, tries/i)).not.toBeInTheDocument();
   });
 
   it('hides the upcoming card when auto-booker is disabled', async () => {
@@ -178,7 +178,7 @@ describe('HomeContent upcoming banner — alt course sub-line', () => {
       expect(screen.getByRole('link', { name: /view slots/i })).toBeInTheDocument();
     });
     expect(screen.queryByText(/Next auto-booking:/i)).not.toBeInTheDocument();
-    expect(screen.queryByText(/Also trying/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/If nothing is booked, tries/i)).not.toBeInTheDocument();
   });
 
   it('coerces a null alt_course_days payload to no alt sub-line', async () => {
@@ -193,7 +193,7 @@ describe('HomeContent upcoming banner — alt course sub-line', () => {
     await waitFor(() => {
       expect(screen.getByText(/Next auto-booking:/i)).toBeInTheDocument();
     });
-    expect(screen.queryByText(/Also trying/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/If nothing is booked, tries/i)).not.toBeInTheDocument();
   });
 
   it('shows the alt sub-line when an expired override leaves override_course set', async () => {
@@ -215,7 +215,7 @@ describe('HomeContent upcoming banner — alt course sub-line', () => {
       expect(screen.getByText(/Next auto-booking:/i)).toBeInTheDocument();
     });
     expect(screen.queryByText(/\(override\)/i)).not.toBeInTheDocument();
-    const alt = screen.getByText(/Also trying/i);
+    const alt = screen.getByText(/If nothing is booked, tries/i);
     expect(alt.textContent).toMatch(/BRC/);
   });
 });
@@ -305,7 +305,7 @@ describe('HomeContent last run and off state', () => {
     );
     renderHome();
 
-    expect(await screen.findByRole('heading', { name: /Booking .*5 Dec.* on BRC \+ PLC/ })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: /Booking .*5 Dec.* on PLC, then BRC/ })).toBeInTheDocument();
     expect(screen.getAllByText('on Sat 5 Dec: 2 tee times before your 8:15 AM cutoff.', { exact: false })).toHaveLength(1);
     expect(screen.queryByText(/^PLC on Sat/)).not.toBeInTheDocument();
   });

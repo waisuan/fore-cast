@@ -89,7 +89,8 @@ function LiveRunCard({
   const startedAt = steps[0]?.at;
   // The scheduler books 7 days after the night it fires.
   const bookingDay = formatWeekdayDateMY(addCalendarDaysYmd(isoToYmdMalaysia(startedAt ?? new Date(now).toISOString()), 7));
-  const courses = [...new Set(steps.map((s) => s.course).filter(Boolean))].sort();
+  // Courses run one after another, so list them in the order they started.
+  const courses = [...new Set(steps.map((s) => s.course).filter(Boolean))];
   return (
     <section
       aria-label="Run in progress"
@@ -102,7 +103,7 @@ function LiveRunCard({
             <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-blue-600" />
           </span>
           Booking {bookingDay}
-          {courses.length > 0 && ` on ${courses.join(' + ')}`}
+          {courses.length > 0 && ` on ${courses.join(', then ')}`}
         </h2>
         <span className="text-xs tabular-nums text-gray-600 dark:text-gray-400">
           {reconnecting ? 'Reconnecting…' : `Running · ${startedAt ? formatElapsed(now - new Date(startedAt).getTime()) : '0:00'}`}
@@ -122,7 +123,7 @@ function LiveRunCard({
 function AltCourseSubline({ course, className }: { course: string; className: string }) {
   return (
     <p className={className}>
-      Also trying <strong className="font-semibold">{course}</strong> in parallel.
+      If nothing is booked, tries <strong className="font-semibold">{course}</strong> next.
     </p>
   );
 }

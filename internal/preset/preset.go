@@ -88,8 +88,8 @@ type Preset struct {
 	SkipNextRun     bool
 	// AltCourseDays, when non-empty, is the set of weekdays (canonical 3-letter
 	// codes, e.g. "MON,WED,SAT" — see slotutil.ParseWeekdayCodes) on which the
-	// scheduler will also try to book on the OPPOSITE course (BRC <-> PLC) in
-	// parallel with the primary. Suppressed when a course override is active.
+	// scheduler tries the OPPOSITE course (BRC <-> PLC) after the primary if
+	// the primary booked nothing. Suppressed when a course override is active.
 	AltCourseDays sql.NullString
 }
 
