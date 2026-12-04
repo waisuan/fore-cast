@@ -414,3 +414,77 @@ func TestSharedRefresh_OneLoginPerStaleToken(t *testing.T) {
 	assert.Equal(t, "t2", c)
 	assert.Equal(t, 2, logins)
 }
+
+// Courses run one after another: the alt course is only tried after the
+// primary books nothing, and is never touched once the primary books.
+func TestProcessPreset_TriesCoursesOneAfterAnother(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name       string
+		plcFree    bool
+		wantOrder  []string
+		wantLogged int
+	}{
+		{"primary books: alt never tried", true, []string{"slots PLC", "check PLC", "book PLC"}, 1},
+		{"primary taken: alt tried after", false, []string{"slots PLC", "check PLC", "slots BRC", "check BRC", "book BRC"}, 2},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ctrl := gomock.NewController(t)
+			const key = "0000000000000000000000000000000000000000000000000000000000000000"
+			enc, err := crypto.Encrypt("pw", key)
+			assert.NoError(t, err)
+
+			presets := preset.NewMockService(ctrl)
+			presets.EXPECT().ConsumeSkipNextRun("u").Return(false, nil)
+			presets.EXPECT().ResetLiveSteps("u").Return(nil)
+			presets.EXPECT().AppendLiveSteps("u", gomock.Any()).Return(nil).AnyTimes()
+			presets.EXPECT().GetPreset("u").Return(&preset.Preset{}, nil).AnyTimes()
+			presets.EXPECT().UpdatePresetRunStatus("u", preset.RunStatusRunning, "").Return(nil)
+			presets.EXPECT().UpdatePresetRunStatus("u", preset.RunStatusSuccess, gomock.Any()).Return(nil)
+			presets.EXPECT().ClearCancelRequested("u").Return(nil)
+			creds := credentials.NewMockService(ctrl)
+			creds.EXPECT().Get("u").Return(&credentials.Credential{UserName: "u", PasswordEnc: enc}, nil)
+			hist := history.NewMockService(ctrl)
+			hist.EXPECT().LogAttempt(gomock.Any()).Return(nil).Times(tc.wantLogged)
+
+			var order []string
+			club := booker.NewMockClientInterface(ctrl)
+			club.EXPECT().Login("u", "pw").Return("tok", nil)
+			club.EXPECT().GetTeeTimeSlots("tok", gomock.Any(), wednesdayTxnDate).AnyTimes().DoAndReturn(
+				func(_, course, _ string) ([]booker.TeeTimeSlot, error) {
+					order = append(order, "slots "+course)
+					return []booker.TeeTimeSlot{{CourseID: course, TeeTime: "1899-12-30T07:37:00", Session: "Morning", TeeBox: booker.StringOrNumber("1")}}, nil
+				})
+			club.EXPECT().CheckTeeTimeStatus("tok", gomock.Any()).AnyTimes().DoAndReturn(
+				func(_ string, in booker.GolfCheckTeeTimeStatusInput) (*booker.CheckTeeTimeStatusResponse, error) {
+					order = append(order, "check "+in.CourseID)
+					if in.CourseID == "PLC" && !tc.plcFree {
+						return &booker.CheckTeeTimeStatusResponse{Reason: "The flight has already been reserved"}, nil
+					}
+					return &booker.CheckTeeTimeStatusResponse{Status: true}, nil
+				})
+			club.EXPECT().BookTeeTime("tok", gomock.Any(), false).AnyTimes().DoAndReturn(
+				func(_ string, in booker.GolfNewBooking2Input, _ bool) (*booker.BookingResponse, error) {
+					order = append(order, "book "+in.CourseID)
+					return &booker.BookingResponse{Status: true, Result: []booker.BookingResultItem{{Status: true, BookingID: "B1"}}}, nil
+				})
+
+			d := &deps.Dependencies{
+				Config:      &deps.Config{EncryptionKey: key, SchedulerTxnDate: wednesdayTxnDate, SchedulerCancelPollInterval: time.Hour},
+				Preset:      presets,
+				Credentials: creds,
+				History:     hist,
+				Booker:      club,
+				Notify:      notify.NewMockService(ctrl), // no topic set: never called
+			}
+			// Wednesday is a PLC day; WED opts in to BRC as the alt course.
+			p := preset.Preset{UserName: "u", Cutoff: "8:15", RetryInterval: "1s", Timeout: "10m",
+				AltCourseDays: sql.NullString{String: "WED", Valid: true}}
+
+			assert.NoError(t, processPreset(d, p))
+			assert.Equal(t, tc.wantOrder, order)
+		})
+	}
+}

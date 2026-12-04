@@ -433,7 +433,7 @@ func runOnePass(ctx context.Context, client booker.ClientInterface, cfg *Config,
 }
 
 // slotTag builds the per-slot log prefix. CourseID comes first so BRC and PLC
-// lines stay attributable when both run in parallel, e.g. "[BRC 7:46 AM SMorning T10]".
+// lines stay attributable when both run in one night, e.g. "[BRC 7:46 AM SMorning T10]".
 func slotTag(slot *booker.TeeTimeSlot) string {
 	t := slotutil.FormatCutoffDisplay(slot.TeeTime)
 	return fmt.Sprintf("[%s %s S%s T%s]", slot.CourseID, t, slot.Session, slot.TeeBox.String())

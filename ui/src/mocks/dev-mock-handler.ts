@@ -43,26 +43,23 @@ if (process.env.NEXT_PUBLIC_MOCK_PRESET_ENABLED === 'true') {
   presetState.enabled = true;
 }
 
-// NEXT_PUBLIC_MOCK_RUN=live: GET /preset replays a scripted dry run (BRC + PLC in parallel)
-// on a 40s loop: steps appear over the first 18s, then it shows as finished until the loop restarts.
+// NEXT_PUBLIC_MOCK_RUN=live: GET /preset replays a scripted dry run (BRC fails, then PLC books)
+// on a 40s loop: steps appear over the first 12s, then it shows as finished until the loop restarts.
 const SCRIPTED_RUN: { after: number; text: string; course?: string; kind?: 'ok' | 'fail' }[] = [
   { after: 0, text: 'Logged in to the club.' },
-  { after: 0.4, text: 'Trying BRC and PLC at the same time.' },
-  { after: 1.2, text: 'BRC on {day}: 3 tee times before your 8:15 AM cutoff.', course: 'BRC' },
-  { after: 1.4, text: 'PLC on {day}: 2 tee times before your 8:15 AM cutoff.', course: 'PLC' },
-  { after: 2.5, text: 'Booking window not open yet; waiting 5s.', course: 'BRC' },
-  { after: 2.7, text: 'Booking window not open yet; waiting 5s.', course: 'PLC' },
-  { after: 7.6, text: '7:30 AM tee 1: open.', course: 'BRC' },
-  { after: 7.8, text: '7:37 AM tee 10: Reserved by another member.', course: 'PLC' },
-  { after: 8.0, text: '7:30 AM tee 1: waiting 3s before booking (the club requires it).', course: 'BRC' },
-  { after: 8.6, text: '7:45 AM tee 1: open.', course: 'PLC' },
-  { after: 8.8, text: '7:45 AM tee 1: waiting 3s before booking (the club requires it).', course: 'PLC' },
-  { after: 11.2, text: '7:30 AM tee 1: booking failed: Club rate limit hit.', course: 'BRC', kind: 'fail' },
-  { after: 11.4, text: 'Club rate limit hit; waiting 3s before trying again.', course: 'BRC' },
-  { after: 12.1, text: '7:45 AM tee 1: booked. Booking ID 884213.', course: 'PLC', kind: 'ok' },
-  { after: 14.5, text: '7:30 AM tee 1: booked. Booking ID 884219.', course: 'BRC', kind: 'ok' },
+  { after: 0.4, text: 'Trying BRC, then PLC if nothing is booked.' },
+  { after: 1.2, text: 'BRC on {day}: 2 tee times before your 8:15 AM cutoff.', course: 'BRC' },
+  { after: 1.4, text: '7:37 AM tee 1: This Flight Is Blocked', course: 'BRC' },
+  { after: 1.6, text: '7:45 AM tee 1: This Flight Is Blocked', course: 'BRC' },
+  { after: 1.8, text: 'Done: nothing booked. [BRC] all tee times before 8:15 AM cutoff already reserved', course: 'BRC', kind: 'fail' },
+  { after: 2.6, text: 'PLC on {day}: 2 tee times before your 8:15 AM cutoff.', course: 'PLC' },
+  { after: 3.0, text: '7:37 AM tee 10: Rapid attempts detected. Please wait a moment before trying again.', course: 'PLC' },
+  { after: 3.2, text: 'Club rate limit hit; waiting 3s before trying again.', course: 'PLC' },
+  { after: 6.4, text: '7:37 AM tee 10: open.', course: 'PLC' },
+  { after: 6.6, text: '7:37 AM tee 10: waiting 3s before booking (the club requires it).', course: 'PLC' },
+  { after: 9.8, text: '7:37 AM tee 10: booked. Booking ID 884213.', course: 'PLC', kind: 'ok' },
 ];
-const RUN_SECONDS = 18;
+const RUN_SECONDS = 12;
 const LOOP_SECONDS = 40;
 let firstRequestAt: number | null = null;
 
@@ -85,7 +82,7 @@ function simulatedRun(): MockPreset {
     enabled: true,
     live_steps,
     last_run_status: done ? 'success' : 'running',
-    last_run_message: done ? `Booked BRC 7:30 AM and PLC 7:45 AM on ${day}.` : '',
+    last_run_message: done ? `Booked PLC 7:37 AM on ${day}.` : '',
     last_run_at: done ? new Date(startedAt + RUN_SECONDS * 1000).toISOString() : null,
   };
 }

@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/waisuan/alfred/internal/booker"
 	"github.com/waisuan/alfred/internal/crypto"
 	"github.com/waisuan/alfred/internal/deps"
 	"github.com/waisuan/alfred/internal/history"
@@ -221,7 +222,7 @@ func processPreset(d *deps.Dependencies, p preset.Preset) error {
 	}
 	live.add(runner.Step{At: time.Now(), Text: "Logged in to the club."})
 	if len(courses) > 1 {
-		live.add(runner.Step{At: time.Now(), Text: "Trying " + strings.Join(courses, " and ") + " at the same time."})
+		live.add(runner.Step{At: time.Now(), Text: "Trying " + strings.Join(courses, ", then ") + " if nothing is booked."})
 	}
 
 	cutoffTeeTime, err := slotutil.ParseCutoff(p.Cutoff)
@@ -271,7 +272,8 @@ func processPreset(d *deps.Dependencies, p preset.Preset) error {
 		RefreshToken:  sharedRefresh(token, func() (string, error) { return d.Booker.Login(p.UserName, password) }),
 	}
 
-	runCtx, cancelRun := context.WithTimeout(context.Background(), timeout)
+	// runCtx carries user-cancel; each course gets its own timeout below.
+	runCtx, cancelRun := context.WithCancel(context.Background())
 	defer cancelRun()
 
 	stopPoll := make(chan struct{})
@@ -307,38 +309,24 @@ func processPreset(d *deps.Dependencies, p preset.Preset) error {
 		logger.String("courses", strings.Join(courses, ",")),
 		logger.String("txn_date", txnDate))
 
-	// Each course gets an independent worker that runs against runCtx (so
-	// user-cancel and timeout still apply). We wait for ALL of them; the API
-	// permits one booking per course per day, so successes are independent
-	// and the user can cancel any extras from history.
-	resultsCh := make(chan runner.Result, len(courses))
-	for _, c := range courses {
-		go func() {
-			// A panic must not kill the other presets' runs or leave this one stuck "running".
-			defer func() {
-				if rec := recover(); rec != nil {
-					logger.Error("course worker panicked", logger.String("user", p.UserName), logger.String("course", c))
-					resultsCh <- runner.Result{Status: runner.StatusFailed, CourseID: c, Message: fmt.Sprintf("[%s] internal error: %v", c, rec)}
-				}
-			}()
-			cfg := baseCfg
-			cfg.CourseID = c
-			// runner.Run always populates Result.Status + Message even on
-			// error (via resultWithCourse), so we don't need the err here.
-			r, _ := runner.Run(runCtx, cfg, d.Booker)
-			resultsCh <- r
-		}()
-	}
-
+	// Courses run one after another, not in parallel: both share one club
+	// account, so parallel checks trip each other's rate limit (seen 4 Dec
+	// 2026). The next course is only tried if the previous one booked nothing.
 	results := make([]runner.Result, 0, len(courses))
-	for range courses {
-		r := <-resultsCh
+	for _, c := range courses {
+		if runCtx.Err() != nil {
+			break // user cancelled; the cancelled course already reported it
+		}
+		r := runCourse(runCtx, timeout, baseCfg, c, d.Booker, p.UserName)
 		results = append(results, r)
 		logAttempt(d.History, p, txnDate, r)
 		logger.Info("course attempt finished",
 			logger.String("user", p.UserName),
 			logger.String("course", r.CourseID),
 			logger.String("status", string(r.Status)))
+		if r.Status == runner.StatusSuccess {
+			break
+		}
 	}
 
 	msg, booked := outcomeMessage(results)
@@ -365,7 +353,7 @@ func processPreset(d *deps.Dependencies, p preset.Preset) error {
 }
 
 // outcomeMessage renders the user-facing summary of a run's per-course results,
-// ordered by CourseID so parallel workers always produce the same string.
+// ordered by CourseID so the string does not depend on course order.
 // Several successes are real bookings (one per course per day), so the user
 // gets a cancel hint; non-successes alongside a success go in "(also: ...)".
 func outcomeMessage(results []runner.Result) (msg string, booked int) {
@@ -397,8 +385,26 @@ func outcomeMessage(results []runner.Result) (msg string, booked int) {
 	return msg, len(ok)
 }
 
-// resolveCoursesForRun returns the ordered list of distinct courses to try in
-// parallel for a single scheduler fire. Always includes the primary; appends
+// runCourse runs one course with its own timeout. A panic is turned into a
+// failed result so the run still finishes and is not left "running".
+func runCourse(ctx context.Context, timeout time.Duration, base runner.Config, course string, client booker.ClientInterface, user string) (r runner.Result) {
+	defer func() {
+		if rec := recover(); rec != nil {
+			logger.Error("course worker panicked", logger.String("user", user), logger.String("course", course))
+			r = runner.Result{Status: runner.StatusFailed, CourseID: course, Message: fmt.Sprintf("[%s] internal error: %v", course, rec)}
+		}
+	}()
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	cfg := base
+	cfg.CourseID = course
+	// runner.Run always populates Result.Status + Message even on error.
+	r, _ = runner.Run(ctx, cfg, client)
+	return r
+}
+
+// resolveCoursesForRun returns the ordered list of distinct courses to try,
+// one after another, for a single scheduler fire. Always includes the primary; appends
 // the OPPOSITE course (BRC <-> PLC) only when:
 //   - no override is active (override means the user explicitly chose today's course),
 //   - altCourseDays is set,
