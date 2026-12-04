@@ -219,12 +219,13 @@ func run(ctx context.Context, cfg Config, client booker.ClientInterface, log *st
 	}
 
 	rapidStreak := 0
+	taken := make([]bool, len(slots)) // slots the club said are reserved; never retried
 	for {
 		if ctx.Err() != nil {
 			return resultForDone(cfg, ctx, log)
 		}
 
-		res, outcome, passErr := runOnePass(ctx, client, &cfg, slots, log)
+		res, outcome, passErr := runOnePass(ctx, client, &cfg, slots, taken, log)
 		switch {
 		case errors.Is(passErr, booker.ErrInvalidToken):
 			if tryRefreshToken(ctx, &cfg) != nil {
@@ -329,10 +330,14 @@ func resultForDone(cfg Config, ctx context.Context, log *stepLog) (Result, error
 // runOnePass walks every slot once. It returns a non-nil result on a booking.
 // outcome is replyReserved when every slot was already reserved, or the reply
 // that ended the pass early (window closed / rapid). err is ErrInvalidToken or
-// a ctx error.
-func runOnePass(ctx context.Context, client booker.ClientInterface, cfg *Config, slots []booker.TeeTimeSlot, log *stepLog) (*Result, reply, error) {
+// a ctx error. Slots marked in taken are skipped, and slots found reserved
+// are marked so later passes go straight to the untried ones.
+func runOnePass(ctx context.Context, client booker.ClientInterface, cfg *Config, slots []booker.TeeTimeSlot, taken []bool, log *stepLog) (*Result, reply, error) {
 	allReserved := true
 	for i := range slots {
+		if taken[i] {
+			continue
+		}
 		if err := ctx.Err(); err != nil {
 			return nil, replyOther, err
 		}
@@ -380,6 +385,7 @@ func runOnePass(ctx context.Context, client booker.ClientInterface, cfg *Config,
 			}
 			switch r := classify(reason); r {
 			case replyReserved:
+				taken[i] = true
 				continue
 			case replyWindowClosed, replyRapid:
 				return nil, r, nil
