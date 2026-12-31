@@ -9,17 +9,19 @@ Books real golf tee times through a club's API: a Go API and cron jobs, a Next.j
 
 ## Before running anything that can reach the club
 
-Real bookings cost the user. Do not run a command marked **real** without the owner's approval.
+Real bookings cost the user. Without the owner's approval, do not run a command marked **real** or use a UI pointed at a live (not dry-run, not mock) API.
+
+In `make` targets a variable comes from the `make` command line first, then `.env.development` (the Makefile includes it), then the shell. So `BOOKER_DRY_RUN=true make web` is **real** if the file says `false` or `0` (both mean off).
 
 | Command | Club API |
 |---|---|
-| `make scheduler` | **real** unless `BOOKER_DRY_RUN=true` is set |
-| `go run ./cmd/web`, `go run ./cmd/scheduler`, built binaries | **real** unless `BOOKER_DRY_RUN=true` is set |
-| `make web` | dry run, but **real** if the shell or `.env.development` sets `BOOKER_DRY_RUN=false` |
-| `BOOKER_DRY_RUN=true make web` | mock |
-| `make scheduler-dry` | mock |
+| `make scheduler` | **real** unless `BOOKER_DRY_RUN` is true in the order above |
+| `go run ./cmd/web`, `go run ./cmd/scheduler`, built binaries | **real** unless `BOOKER_DRY_RUN=true`; here the shell wins over the file |
+| `make web` | dry run, but **real** if the file or, failing that, the shell says `false` or `0` |
+| `make BOOKER_DRY_RUN=true web` | mock |
+| `make scheduler-dry` | mock (the recipe sets it, overriding all three) |
 | `make ui-mock`, `make ui-mock-admin` | no Go server |
-| `make ui` | whatever the API it points at does (`NEXT_PUBLIC_API_BASE_URL`, default local `:8080`) |
+| `make ui` | **real** if the API it points at is (`NEXT_PUBLIC_API_BASE_URL`, default local `:8080`) |
 
 - A dry run mocks only the club. It still reads and writes the database in `DATABASE_URL` (run status, history, skip flags, overrides) and sends real push notifications. Use a local database.
 - Binaries load `.env.development` only when `APP_ENV=development` is set.
@@ -29,7 +31,7 @@ Real bookings cost the user. Do not run a command marked **real** without the ow
 | | Go | UI (from the repo root) |
 |---|---|---|
 | Setup | `make db-up`, `make db-migrate` | `make ui-install` (CI: `cd ui && npm ci`) |
-| Run | `BOOKER_DRY_RUN=true make web` | `make ui` or `make ui-mock` |
+| Run | `make BOOKER_DRY_RUN=true web` | `make ui` or `make ui-mock` |
 | Format | `make fmt` | `cd ui && npx prettier --write <changed files>` (not in CI) |
 | Lint | `make lint` (CI) | `make ui-lint` (CI) |
 | Test | `make test` (CI; needs Docker) | `cd ui && npm run test` (CI) |
