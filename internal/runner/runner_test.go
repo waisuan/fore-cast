@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/golang/mock/gomock"
@@ -833,4 +834,224 @@ func TestRun_AllBlocked_EndsWithoutBooking(t *testing.T) {
 	require.Error(t, err)
 	assert.Equal(t, StatusFailed, result.Status)
 	assert.Contains(t, err.Error(), "already reserved")
+}
+
+const clubReserved = "The flight has already been reserved; kindly refresh the flight"
+
+// fakeClub is an in-memory club that refuses any check sent less than 3s after
+// the previous one. Run it in a synctest bubble so that waits are exact.
+type fakeClub struct {
+	booker.ClientInterface // the runner calls only the methods below
+	// slots are tee times like "07:00".
+	slots []string
+	// reply answers the nth check (from 0). An empty reason means the slot is free.
+	reply func(n int, teeTime string) string
+	// bookReasons are the refusals for the first bookings; later ones succeed.
+	bookReasons []string
+
+	start   time.Time
+	checks  []string        // tee time of each check
+	checkAt []time.Duration // when each check was sent
+	bookAt  []time.Duration
+	refused int
+}
+
+func (c *fakeClub) GetTeeTimeSlots(_, courseID, _ string) ([]booker.TeeTimeSlot, error) {
+	c.start = time.Now()
+	slots := make([]booker.TeeTimeSlot, 0, len(c.slots))
+	for _, tt := range c.slots {
+		slots = append(slots, booker.TeeTimeSlot{CourseID: courseID, TeeTime: "1899-12-30T" + tt + ":00", Session: "Morning", TeeBox: "1"})
+	}
+	return slots, nil
+}
+
+func (c *fakeClub) CheckTeeTimeStatus(_ string, in booker.GolfCheckTeeTimeStatusInput) (*booker.CheckTeeTimeStatusResponse, error) {
+	n, at := len(c.checks), time.Since(c.start)
+	teeTime := in.TeeTime[11:16]
+	c.checks = append(c.checks, teeTime)
+	c.checkAt = append(c.checkAt, at)
+	if n > 0 && at-c.checkAt[n-1] < 3*time.Second {
+		c.refused++
+		return &booker.CheckTeeTimeStatusResponse{Reason: "Rapid attempts detected. Please wait a moment before trying again."}, nil
+	}
+	reason := c.reply(n, teeTime)
+	return &booker.CheckTeeTimeStatusResponse{Status: reason == "", Reason: reason}, nil
+}
+
+func (c *fakeClub) BookTeeTime(_ string, _ booker.GolfNewBooking2Input, _ bool) (*booker.BookingResponse, error) {
+	n := len(c.bookAt)
+	c.bookAt = append(c.bookAt, time.Since(c.start))
+	if n < len(c.bookReasons) {
+		return &booker.BookingResponse{Reason: c.bookReasons[n]}, nil
+	}
+	return &booker.BookingResponse{Status: true, Result: []booker.BookingResultItem{{Status: true, BookingID: "B1"}}}, nil
+}
+
+// seconds turns 0, 3, 6 into durations for comparing with fakeClub times.
+func seconds(ss ...int) []time.Duration {
+	out := make([]time.Duration, 0, len(ss))
+	for _, s := range ss {
+		out = append(out, time.Duration(s)*time.Second)
+	}
+	return out
+}
+
+// prodCfg is baseCfg with the waits the scheduler really uses.
+func prodCfg() Config {
+	cfg := baseCfg("tok")
+	cfg.RetryInterval = time.Second
+	cfg.Waits = DefaultWaits
+	return cfg
+}
+
+// Replays 28 Dec 2026 to 1 Jan 2027: the first four tee times are taken. Checks
+// sent back to back tripped the rate limit, so a 30s run never reached the fifth.
+func TestRun_BetweenChecks_ReachesLaterSlotWithoutRefusal(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		club := &fakeClub{
+			slots: []string{"07:00", "07:08", "07:16", "07:24", "07:32"},
+			reply: func(_ int, teeTime string) string {
+				if teeTime == "07:32" {
+					return ""
+				}
+				return clubReserved
+			},
+		}
+		result, err := Run(testCtx(t, 30*time.Second), prodCfg(), club)
+		require.NoError(t, err)
+		assert.Equal(t, StatusSuccess, result.Status)
+		assert.Equal(t, "1899-12-30T07:32:00", result.TeeTime)
+		assert.Zero(t, club.refused)
+		assert.Equal(t, seconds(0, 3, 6, 9, 12), club.checkAt)
+		assert.Equal(t, seconds(15), club.bookAt, "one booking, 3s after its check")
+	})
+}
+
+func TestRun_BetweenChecks_NoWaitBeforeFirstCheck(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		club := &fakeClub{
+			slots: []string{"07:00", "07:08"},
+			reply: func(int, string) string { return "" },
+		}
+		result, err := Run(testCtx(t, 30*time.Second), prodCfg(), club)
+		require.NoError(t, err)
+		assert.Equal(t, StatusSuccess, result.Status)
+		assert.Equal(t, seconds(0), club.checkAt)
+		assert.Equal(t, seconds(3), club.bookAt)
+	})
+}
+
+func TestRun_BetweenChecks_DeadlineDuringWait(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		club := &fakeClub{
+			slots: []string{"07:00", "07:08", "07:16"},
+			reply: func(int, string) string { return clubReserved },
+		}
+		result, err := Run(testCtx(t, 4*time.Second), prodCfg(), club)
+		require.Error(t, err)
+		assert.Equal(t, StatusFailed, result.Status)
+		assert.Equal(t, "[PLC] no slot booked — last club reply: "+clubReserved, result.Message)
+		assert.Equal(t, seconds(0, 3), club.checkAt)
+		assert.Equal(t, 4*time.Second, time.Since(club.start), "the wait ends at the deadline")
+		assert.Empty(t, club.bookAt)
+	})
+}
+
+func TestRun_BetweenChecks_CancelDuringWait(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		club := &fakeClub{
+			slots: []string{"07:00", "07:08"},
+			reply: func(int, string) string { return clubReserved },
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		time.AfterFunc(time.Second, cancel)
+		result, err := Run(ctx, prodCfg(), club)
+		require.Error(t, err)
+		assert.Equal(t, StatusCancelled, result.Status)
+		assert.Equal(t, seconds(0), club.checkAt)
+		assert.Equal(t, time.Second, time.Since(club.start), "the wait ends at the cancel")
+		assert.Empty(t, club.bookAt)
+	})
+}
+
+func TestRun_BetweenChecks_TakenSlotsSkippedWithoutWaiting(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		club := &fakeClub{
+			slots: []string{"07:00", "07:08", "07:16"},
+			reply: func(_ int, teeTime string) string {
+				if teeTime == "07:16" {
+					return ""
+				}
+				return clubReserved
+			},
+			bookReasons: []string{"Tee time was not reserve"},
+		}
+		result, err := Run(testCtx(t, 30*time.Second), prodCfg(), club)
+		require.NoError(t, err)
+		assert.Equal(t, StatusSuccess, result.Status)
+		assert.Equal(t, []string{"07:00", "07:08", "07:16", "07:16"}, club.checks)
+		// The first booking fails at 9s. The next pass starts 3s later, not 1s
+		// (the retry interval), and does not wait for the two taken slots.
+		assert.Equal(t, seconds(0, 3, 6, 12), club.checkAt)
+		assert.Equal(t, seconds(9, 15), club.bookAt)
+		assert.Zero(t, club.refused)
+	})
+}
+
+func TestRun_BetweenChecks_AppliesAfterSessionRefresh(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		club := &fakeClub{
+			slots: []string{"07:00"},
+			reply: func(n int, _ string) string {
+				if n == 0 {
+					return "CODE103 - Invalid Token"
+				}
+				return ""
+			},
+		}
+		cfg := prodCfg()
+		cfg.RefreshToken = func(context.Context, string) (string, error) { return "tok2", nil }
+		result, err := Run(testCtx(t, 30*time.Second), cfg, club)
+		require.NoError(t, err)
+		assert.Equal(t, StatusSuccess, result.Status)
+		assert.Equal(t, seconds(0, 3), club.checkAt)
+		assert.Zero(t, club.refused)
+	})
+}
+
+func TestRun_DefaultWaits_RapidAndWindowClosedUnchanged(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		reason string
+		want   []time.Duration
+	}{
+		"rapid backoff grows to 24s": {"Your account is temporarily locked", seconds(0, 3, 9, 21, 45, 69)},
+		"window closed stays at 5s":  {"Flight time will be open after 10pm", seconds(0, 5, 10, 15, 20, 25)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				club := &fakeClub{
+					slots: []string{"07:00", "07:08"},
+					reply: func(n int, _ string) string {
+						if n < len(tc.want)-1 {
+							return tc.reason
+						}
+						return ""
+					},
+				}
+				result, err := Run(testCtx(t, 2*time.Minute), prodCfg(), club)
+				require.NoError(t, err)
+				assert.Equal(t, StatusSuccess, result.Status)
+				assert.Equal(t, tc.want, club.checkAt)
+				assert.Len(t, club.bookAt, 1, "one booking per run")
+			})
+		})
+	}
 }
