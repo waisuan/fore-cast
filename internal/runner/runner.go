@@ -28,6 +28,9 @@ type Waits struct {
 	// CheckToBook follows a successful check (Action=0 selects the flight).
 	// The club returns 20017 if we book sooner.
 	CheckToBook time.Duration
+	// BetweenChecks separates one check from the next, within and across
+	// passes. The club answers a check sent 1.2s after another with a rapid lock.
+	BetweenChecks time.Duration
 	// WindowClosed follows "open after 10pm" style replies. Flat, so a 1s
 	// RetryInterval does not poll a shut window into a rapid lock.
 	WindowClosed time.Duration
@@ -37,12 +40,13 @@ type Waits struct {
 	RapidMax     time.Duration
 }
 
-// DefaultWaits: 3s check-to-book, 5s window-closed, rapid 3s → 6s → 12s → 24s.
+// DefaultWaits: 3s check-to-book, 3s between checks, 5s window-closed, rapid 3s → 6s → 12s → 24s.
 var DefaultWaits = Waits{
-	CheckToBook:  booker.DefaultCheckToBookDelay,
-	WindowClosed: 5 * time.Second,
-	RapidInitial: 3 * time.Second,
-	RapidMax:     24 * time.Second,
+	CheckToBook:   booker.DefaultCheckToBookDelay,
+	BetweenChecks: 3 * time.Second,
+	WindowClosed:  5 * time.Second,
+	RapidInitial:  3 * time.Second,
+	RapidMax:      24 * time.Second,
 }
 
 // Config holds input parameters for a booking run. The run repeats passes
@@ -54,7 +58,7 @@ type Config struct {
 	CourseID      string
 	CutoffTeeTime string
 	// RetryInterval is the pause after a normal unsuccessful pass. Longer
-	// window-closed and rapid waits replace it.
+	// between-checks, window-closed and rapid waits replace it.
 	RetryInterval time.Duration
 	Waits         Waits
 	// RefreshToken is called after CODE103 with the token that just failed, so
@@ -168,8 +172,9 @@ func resultWithCourse(cfg Config, status Status, msg string) Result {
 }
 
 // Run fetches slots before the cutoff, then repeatedly walks them in order:
-// check each slot, wait Waits.CheckToBook, then book. A window-closed or rapid
-// reply ends the pass early. CODE103 calls RefreshToken and retries.
+// check each slot, wait Waits.CheckToBook, then book. Checks are at least
+// Waits.BetweenChecks apart. A window-closed or rapid reply ends the pass early.
+// CODE103 calls RefreshToken and retries.
 func Run(ctx context.Context, cfg Config, client booker.ClientInterface) (Result, error) {
 	log := &stepLog{course: cfg.CourseID, onStep: cfg.OnStep}
 	r, err := run(ctx, cfg, client, log)
@@ -219,6 +224,7 @@ func run(ctx context.Context, cfg Config, client booker.ClientInterface, log *st
 	}
 
 	rapidStreak := 0
+	passWait := max(cfg.RetryInterval, cfg.Waits.BetweenChecks)
 	taken := make([]bool, len(slots)) // slots the club said are reserved; never retried
 	for {
 		if ctx.Err() != nil {
@@ -233,8 +239,9 @@ func run(ctx context.Context, cfg Config, client booker.ClientInterface, log *st
 				return r, fmt.Errorf("%s: %w", r.Message, passErr)
 			}
 			log.add("Club session expired; logged in again.")
-			// A new token is usable straight away; keep the rapid streak.
-			if sleepCtx(ctx, cfg.RetryInterval) != nil {
+			// Assume the rate limit follows the account, not the token: keep the
+			// wait and the rapid streak.
+			if sleepCtx(ctx, passWait) != nil {
 				return resultForDone(cfg, ctx, log)
 			}
 			continue
@@ -248,7 +255,7 @@ func run(ctx context.Context, cfg Config, client booker.ClientInterface, log *st
 			return r, errors.New(r.Message)
 		}
 
-		wait := cfg.RetryInterval
+		wait := passWait
 		switch outcome {
 		case replyRapid:
 			wait = max(wait, rapidWait(cfg.Waits, rapidStreak))
@@ -333,11 +340,17 @@ func resultForDone(cfg Config, ctx context.Context, log *stepLog) (Result, error
 // a ctx error. Slots marked in taken are skipped, and slots found reserved
 // are marked so later passes go straight to the untried ones.
 func runOnePass(ctx context.Context, client booker.ClientInterface, cfg *Config, slots []booker.TeeTimeSlot, taken []bool, log *stepLog) (*Result, reply, error) {
-	allReserved := true
+	allReserved, checked := true, false
 	for i := range slots {
 		if taken[i] {
 			continue
 		}
+		if checked {
+			if err := sleepCtx(ctx, cfg.Waits.BetweenChecks); err != nil {
+				return nil, replyOther, err
+			}
+		}
+		checked = true
 		if err := ctx.Err(); err != nil {
 			return nil, replyOther, err
 		}
