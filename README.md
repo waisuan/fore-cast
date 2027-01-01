@@ -61,16 +61,16 @@ Run status (`running`, `success`, `failed`) is written back to the preset row so
 
 ## Scheduler delays
 
-These are the cron defaults. Tests leave the extra waits at zero and only use the preset retry interval. A Book tap in the web UI uses the 3s check-to-book delay but does **not** re-login or apply Rapid / window-closed waits.
+These are the cron defaults. A Book tap in the web UI uses the 3s check-to-book delay but does **not** re-login or apply Rapid / window-closed waits.
 
 | Delay | Default | When |
 |---|---|---|
 | Check → book | 3s | After `GolfCheckTeeTimeStatus` succeeds (`Action=0` selects the flight). Booking sooner returns club `20017` ("select your flight again"). |
-| Between checks | 3s | Before every check except the first of a run, so the club does not answer *Rapid attempts*. Slots already known to be taken are skipped without waiting. Covers one course: if every slot on the primary course is taken, the alternate course starts at once, so its first check may be refused once and costs one 3s Rapid backoff. |
+| Between checks | 3s | Before every check except the first of a run, which reduces the risk of a *Rapid attempts* reply (the club does not publish its limit). Slots already known to be taken are skipped without waiting. Covers one course: if every slot on the primary course is taken, the alternate course starts at once, so its first check may be refused once and costs one 3s Rapid backoff. |
 | Retry interval | 1s (preset) | After a normal unsuccessful pass (slots walked, none booked, window open, not Rapid). This is the pause between full passes, not between slots. The between-checks wait is the minimum, so values under 3s have no effect. |
 | Window closed | 5s | Check or book says *will be open after* or *not allowed during this time range*. That pass ends immediately (no more slots, no book). Flat — does not grow. |
 | Rapid backoff | 3s → 6s → 12s → 24s | Check says *Rapid attempts* / *temporarily locked*. No book; wait, then check again. Consecutive Rapids double the wait, capped at 24s. A later window-closed or normal pass resets to 3s. |
-| Session refresh | 3s (between checks) | CODE103 / invalid token: scheduler logs in again (mutex so BRC and PLC share one login) and continues until the preset timeout. The rate limit is assumed to follow the account, not the token, so the next check still waits. If the next check is Rapid, Rapid backoff applies. UI and tests without a refresh callback still fail fast. |
+| Session refresh | 3s (between checks); none before the first check | CODE103 / invalid token: scheduler logs in again (mutex so BRC and PLC share one login) and continues until the preset timeout. The rate limit is assumed to follow the account, not the token, so the next check after a refresh still waits. If the tee time lookup at the start of the run triggers the refresh, no check has been sent yet and the first one starts at once. If the next check is Rapid, Rapid backoff applies. UI and tests without a refresh callback still fail fast. |
 
 Between passes, the longest wait that applies is what actually sleeps. Start calling the club at **22:00:00** or later in Settings so the first burst is not "open after 10pm" plus Rapid. A missing or invalid `booking_open` falls back to 21:59:00.
 
