@@ -76,7 +76,7 @@ Between passes, the longest wait that applies is what actually sleeps. Start cal
 
 ## Admin registration
 
-Admins can register new users at `/admin/register`. Set `ADMIN_USER` and `ADMIN_PASSWORD` to enable. The page requires these credentials (HTTP Basic Auth). Registration validates the new user's 3rd party credentials and creates a row in `user_credentials` only. The user can then log in and configure their preset in Settings.
+Admins can register new users at `/admin/register`. Set `ADMIN_USER` and `ADMIN_PASSWORD` to enable. The page requires these credentials (HTTP Basic Auth). Registration validates the new user's 3rd party credentials and creates a row in `user_credentials` only. The user can then log in and configure their preset in Settings. Registering the same spelling again updates the stored password. A name that already exists in another letter case is refused.
 
 **Login** uses stored credentials only (no 3rd party call). **Slots, bookings, and booking** obtain a 3rd party token on-demand when the user accesses those features.
 

@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -75,6 +77,30 @@ func (s *AdminHandlerSuite) TestRegister_Success() {
 	s.Require().NoError(json.NewDecoder(rec.Body).Decode(&resp))
 	s.Assert().Equal("registered", resp["status"])
 	s.Assert().Equal("newuser", resp["username"])
+}
+
+func (s *AdminHandlerSuite) TestRegister_UpsertErrors() {
+	exists := fmt.Errorf(`%w as "NewUser"; use that spelling`, credentials.ErrExists)
+	for _, tc := range []struct {
+		err  error
+		code int
+	}{
+		{exists, http.StatusConflict},
+		{errors.New("db down"), http.StatusInternalServerError},
+	} {
+		s.mockBooker.EXPECT().Login("newuser", "newpass").Return("token", nil)
+		s.mockCreds.EXPECT().Upsert("newuser", gomock.Any(), appctx.RoleNonAdmin).Return(tc.err)
+
+		body, _ := json.Marshal(RegisterRequest{Username: "newuser", Password: "newpass"})
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/admin/register", bytes.NewReader(body))
+		req = req.WithContext(withAdmin(req.Context()))
+		rec := httptest.NewRecorder()
+
+		s.handler.Register(rec, req)
+
+		s.Assert().Equal(tc.code, rec.Code)
+		s.Assert().Equal(tc.err.Error()+"\n", rec.Body.String())
+	}
 }
 
 func (s *AdminHandlerSuite) TestRegister_MethodNotAllowed() {

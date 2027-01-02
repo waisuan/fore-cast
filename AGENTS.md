@@ -43,7 +43,7 @@ In `make` targets a variable comes from the `make` command line first, then `.en
 ## Rules
 
 - One club account has one session: each login invalidates the previous token. A local real-API run can break a production run in progress. Share a token across workers (`sharedRefresh` in `cmd/scheduler/main.go`), and keep `BlockDuringRun` on member routes that call the club.
-- Club usernames are case-insensitive: compare them that way (`dedupeClubAccounts`).
+- Club usernames are case-insensitive: compare them that way (`dedupeClubAccounts`, `Upsert` in `internal/credentials`).
 - Try courses one after another, never in parallel: they share one account's rate limit.
 - Keep the check-to-book wait: the club rejects a book sent too soon after the check (`DefaultCheckToBookDelay`, `internal/booker/delay.go`).
 - Keep the minimum run timeout: a shorter run cannot get through the wait and rate-limit backoffs to book (`MinTimeoutDuration`, `internal/preset/preset.go`; backoffs in `DefaultWaits`, `internal/runner/runner.go`).
