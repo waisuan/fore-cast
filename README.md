@@ -76,7 +76,7 @@ Between passes, the longest wait that applies is what actually sleeps. Start cal
 
 ## Admin registration
 
-Admins can register new users at `/admin/register`. Set `ADMIN_USER` and `ADMIN_PASSWORD` to enable. The page requires these credentials (HTTP Basic Auth). Registration validates the new user's 3rd party credentials and creates a row in `user_credentials` only. The user can then log in and configure their preset in Settings.
+Admins can register new users at `/admin/register`. The page and its API need a signed-in user with the `ADMIN` role. Registration validates the new user's 3rd party credentials and creates a row in `user_credentials` only. The user can then log in and configure their preset in Settings. Registering the same spelling again updates the stored password. A name that already exists in another letter case is refused.
 
 **Login** uses stored credentials only (no 3rd party call). **Slots, bookings, and booking** obtain a 3rd party token on-demand when the user accesses those features.
 
@@ -107,8 +107,6 @@ ENCRYPTION_KEY=<output of: openssl rand -hex 32>
 | `BOOKER_DRY_RUN` | `false` | Mock Booker API (local testing only) |
 | `BOOKER_DRY_RUN_SCENARIO` | `timeout` | `success` \| `timeout` \| `empty` |
 | `BOOKER_DRY_RUN_TIMEOUT` | *(none)* | Cap preset timeout when dry-run (e.g. `30s`) |
-| `ADMIN_USER` | *(none)* | Admin username for `/admin/register` (Basic Auth) |
-| `ADMIN_PASSWORD` | *(none)* | Admin password for `/admin/register` (Basic Auth) |
 
 ## Database migrations
 

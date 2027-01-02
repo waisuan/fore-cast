@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"log"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/suite"
@@ -111,6 +112,71 @@ func (s *ServiceSuite) TestGet_MultipleUsers() {
 	s.Require().NoError(err)
 	s.Require().NotNil(c2)
 	s.Assert().Equal("pw2", c2.PasswordEnc)
+}
+
+func (s *ServiceSuite) userRows() int {
+	var n int
+	s.Require().NoError(s.conn.QueryRow("SELECT count(*) FROM user_credentials").Scan(&n))
+	return n
+}
+
+func (s *ServiceSuite) TestUpsert_AnotherCaseRefused() {
+	s.Require().NoError(s.svc.Upsert("Alice", "v1", appctx.RoleNonAdmin))
+
+	err := s.svc.Upsert("aLICE", "v2", appctx.RoleAdmin)
+	s.Require().ErrorIs(err, credentials.ErrExists)
+	s.Assert().EqualError(err, `login already exists as "Alice"; use that spelling`)
+
+	c, err := s.svc.Get("Alice")
+	s.Require().NoError(err)
+	s.Require().NotNil(c)
+	s.Assert().Equal("v1", c.PasswordEnc)
+	s.Assert().Equal(appctx.RoleNonAdmin, c.Role)
+	s.Assert().Equal(1, s.userRows())
+}
+
+func (s *ServiceSuite) TestUpsert_ConcurrentCasingsCreateOne() {
+	names := []string{"Racer", "racer", "RACER", "rAcer", "raCer", "racEr", "raceR", "RAcer"}
+	errs := make([]error, len(names))
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for i, name := range names {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			errs[i] = s.svc.Upsert(name, "pw", appctx.RoleNonAdmin)
+		}()
+	}
+	close(start)
+	wg.Wait()
+
+	created := 0
+	for _, err := range errs {
+		if err == nil {
+			created++
+			continue
+		}
+		s.Assert().ErrorIs(err, credentials.ErrExists)
+	}
+	s.Assert().Equal(1, created)
+	s.Assert().Equal(1, s.userRows())
+}
+
+func (s *ServiceSuite) TestUpsert_ExistingDuplicates() {
+	_, err := s.conn.Exec(`INSERT INTO user_credentials (user_name, password_enc, role)
+		VALUES ('Carol', 'v1', 'NON_ADMIN'), ('carol', 'v1', 'NON_ADMIN')`)
+	s.Require().NoError(err)
+
+	for _, name := range []string{"Carol", "carol"} {
+		s.Require().NoError(s.svc.Upsert(name, "v2", appctx.RoleNonAdmin))
+		c, err := s.svc.Get(name)
+		s.Require().NoError(err)
+		s.Require().NotNil(c)
+		s.Assert().Equal("v2", c.PasswordEnc)
+	}
+	s.Assert().ErrorIs(s.svc.Upsert("CAROL", "v3", appctx.RoleNonAdmin), credentials.ErrExists)
+	s.Assert().Equal(2, s.userRows())
 }
 
 func TestServiceSuite(t *testing.T) {

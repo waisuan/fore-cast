@@ -32,6 +32,7 @@ type RegisterRequest struct {
 }
 
 // Register creates or updates credentials for a user (new users are NON_ADMIN).
+// A name that exists only in another letter case is refused with 409.
 func (h *AdminHandler) Register(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -66,6 +67,10 @@ func (h *AdminHandler) Register(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := h.Credentials.Upsert(req.Username, passwordEnc, context.RoleNonAdmin); err != nil {
+		if errors.Is(err, credentials.ErrExists) {
+			http.Error(w, err.Error(), http.StatusConflict)
+			return
+		}
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
